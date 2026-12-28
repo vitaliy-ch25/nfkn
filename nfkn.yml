@@ -1,0 +1,12 @@
+name: nfkn
+channels:
+  - conda-forge
+  - nodefaults
+dependencies:
+  - python=3.12
+  - numpy
+  - pytorch>=2.2
+  - scikit-learn>=1.6
+  - matplotlib
+  - pytest
+  - pip

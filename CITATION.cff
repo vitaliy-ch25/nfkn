@@ -1,0 +1,66 @@
+cff-version: 1.2.0
+message: >
+  If you use this software in your research, please cite it using
+  the metadata below, or use the "Cite this repository" button on
+  the GitHub repository page.
+title: "nfkn: Neuro-fuzzy Kolmogorov's networks in PyTorch"
+type: software
+version: 0.1.0
+date-released: 2026-12-28
+license: MIT
+repository-code: https://github.com/vitaliy-ch25/nfkn
+url: https://github.com/vitaliy-ch25/nfkn
+keywords:
+  - neuro-fuzzy
+  - Kolmogorov-Arnold network
+  - neuro-fuzzy Kolmogorov's network
+  - neo-fuzzy neuron
+  - B-splines
+  - fuzzy rules
+  - PyTorch
+  - scikit-learn
+authors:
+  - family-names: Kolodyazhniy
+    given-names: Vitaliy
+    orcid: https://orcid.org/0009-0002-1717-4958
+references:
+  - type: conference-paper
+    title: Fuzzy Kolmogorov's Network
+    authors:
+      - family-names: Kolodyazhniy
+        given-names: Vitaliy
+      - family-names: Bodyanskiy
+        given-names: Yevgeniy
+    collection-title: Knowledge-Based Intelligent Information and Engineering Systems (KES 2004)
+    start: 764
+    end: 771
+    year: 2004
+    doi: 10.1007/978-3-540-30133-2_100
+  - type: conference-paper
+    title: Neuro-fuzzy Kolmogorov's Network
+    authors:
+      - family-names: Bodyanskiy
+        given-names: Yevgeniy
+      - family-names: Gorshkov
+        given-names: Yevgen
+      - family-names: Kolodyazhniy
+        given-names: Vitaliy
+      - family-names: Poyedyntseva
+        given-names: Valeriya
+    collection-title: "Artificial Neural Networks: Formal Models and Their Applications (ICANN 2005)"
+    start: 1
+    end: 6
+    year: 2005
+    doi: 10.1007/11550907_1    
+  - type: conference-paper
+    title: >
+      Multilayer Spline-based Fuzzy Neural Network with Deterministic
+      Initialization
+    authors:
+      - family-names: Kolodyazhniy
+        given-names: Vitaliy
+    collection-title: International Conference on Fuzzy Computation Theory and Applications (FCTA 2011)
+    start: 475
+    end: 481
+    year: 2011
+    doi: 10.5220/0003652604750481

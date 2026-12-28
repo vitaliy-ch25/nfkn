@@ -1,0 +1,59 @@
+{
+  "title": "nfkn: Neuro-fuzzy Kolmogorov's networks in PyTorch",
+  "description": "Python package for neuro-fuzzy Kolmogorov's networks (NFKN), a family of networks with learnable univariate B-spline functions on their connections, in the spirit of Kolmogorov-Arnold networks (KANs). Built on PyTorch with a scikit-learn interface. A reimplementation of methods published between 2004 and 2011, extended by current training methods. Personal hobby project of the author.",
+  "license": "MIT",
+  "upload_type": "software",
+  "creators": [
+    {
+      "name": "Kolodyazhniy, Vitaliy",
+      "orcid": "0009-0002-1717-4958"
+    }
+  ],
+  "keywords": [
+    "neuro-fuzzy",
+    "neuro-fuzzy Kolmogorov's network",
+    "Kolmogorov-Arnold network",
+    "neo-fuzzy neuron",
+    "B-splines",
+    "fuzzy rules",
+    "PyTorch",
+    "scikit-learn"
+  ],
+  "related_identifiers": [
+    {
+      "identifier": "https://pypi.org/project/nfkn/",
+      "relation": "isIdenticalTo",
+      "scheme": "url"
+    },
+    {
+      "identifier": "10.1007/978-3-540-30133-2_100",
+      "relation": "cites",
+      "scheme": "doi"
+    },
+    {
+      "identifier": "10.1142/S0218488507004881",
+      "relation": "cites",
+      "scheme": "doi"
+    },
+    {
+      "identifier": "10.5220/0003652604750481",
+      "relation": "cites",
+      "scheme": "doi"
+    },
+    {
+      "identifier": "10.5281/zenodo.24875216",
+      "relation": "references",
+      "scheme": "doi"
+    },
+    {
+      "identifier": "10.5281/zenodo.24889461",
+      "relation": "references",
+      "scheme": "doi"
+    },
+    {
+      "identifier": "10.5281/zenodo.25378063",
+      "relation": "references",
+      "scheme": "doi"
+    }
+  ]
+}
