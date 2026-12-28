@@ -25,10 +25,10 @@ Each synapse is a small **fuzzy rule base**: every MF is the condition of one
 rule, and its consequent is a constant (synapse order 0) or a linear function
 of the input (synapse order 1, first-order Takagi-Sugeno).
 
-`nfkn` is a personal hobby project: a reimplementation of methods published
-between 2004 and 2011 and of the MATLAB code archived on Zenodo, extended by
-current training methods. It is developed in the author's free time and is not
-affiliated with any employer.
+`nfkn` is a personal hobby project, rooted in the author's research from 2004
+to 2011: a reimplementation of the methods published in that period and of the
+MATLAB code archived on Zenodo, extended by current training methods. It is
+developed in the author's free time and is not affiliated with any employer.
 
 ## Key Features
 
