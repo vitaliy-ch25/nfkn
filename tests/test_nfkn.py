@@ -21,6 +21,12 @@ F64 = torch.float64
 NAN, INF = float("nan"), float("inf")
 
 
+@pytest.fixture(autouse=True)
+def fixed_seed():
+    """The same random data in every run and on every platform."""
+    torch.manual_seed(0)
+
+
 def ref(name):
     path = Path(__file__).parent / "data" / f"{name}.csv"
     return torch.tensor(np.loadtxt(path, delimiter=",", ndmin=2))
@@ -532,12 +538,14 @@ def test_scale_of_hidden_weights_does_not_matter(order, synapse_order):
 
 def test_weight_reg_per_layer():
     x = torch.rand(300, 3, dtype=F64)
-    y = x.sum(1, keepdim=True) - 1.5
+    y = torch.sin(6 * x[:, :1]) * x[:, 1:2] + x[:, 2:]  # cannot be fitted exactly
     size = {}
-    for method in ("adamw", "als"):
+    # One epoch of ALS fits the output layer only, so that the ridge must shrink it.
+    # Over more epochs, rounding decides which of many similar solutions is kept
+    for method, epochs in (("adamw", 20), ("als", 1)):
         for reg in (0.0, (0.0, 1.0), (1.0, 0.0)):
             net = NFKN([3, 3, 1], 4, 2)
-            train(net, x, y, method=method, epochs=20, weight_reg=reg)
+            train(net, x, y, method=method, epochs=epochs, weight_reg=reg)
             size[method, reg] = [float(layer.weight.detach().norm()) for layer in net.layers]
         assert size[method, (0.0, 1.0)][1] < size[method, 0.0][1]
     assert size["adamw", (1.0, 0.0)][0] < size["adamw", 0.0][0]
