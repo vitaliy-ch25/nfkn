@@ -649,11 +649,14 @@ of the methods you use:
 
 1. [Kolodyazhniy, V., & Bodyanskiy, Ye. (2004). Fuzzy Kolmogorov's Network. KES 2004, LNAI 3214, 764-771.](https://doi.org/10.1007/978-3-540-30133-2_100):
    two-layer network, alternating least squares.
-2. [Kolodyazhniy, V., Klawonn, F., & Tschumitschew, K. (2007). A Neuro-Fuzzy Model for Dimensionality Reduction and its Application. IJUFKS, 15(5), 571-593.](https://doi.org/10.1142/S0218488507004881):
+2. [Bodyanskiy, Ye., Gorshkov, Ye., Kolodyazhniy, V., & Poyedyntseva, V. (2005). Neuro-fuzzy Kolmogorov's Network. ICANN 2005, LNCS 3697, 1-6.](https://doi.org/10.1007/11550907_1):
+   gradient-based training of the hidden layer, least squares for the output
+   layer.
+3. [Kolodyazhniy, V., Klawonn, F., & Tschumitschew, K. (2007). A Neuro-Fuzzy Model for Dimensionality Reduction and its Application. IJUFKS, 15(5), 571-593.](https://doi.org/10.1142/S0218488507004881):
    SVD (PCA) initialization, rescaling to [0, 1].
-3. [Kolodyazhniy, V. (2009). Spline-based neuro-fuzzy Kolmogorov's network for time series prediction. ESANN 2009, 153-158.](https://www.esann.org/sites/default/files/proceedings/legacy/es2009-137.pdf):
+4. [Kolodyazhniy, V. (2009). Spline-based neuro-fuzzy Kolmogorov's network for time series prediction. ESANN 2009, 153-158.](https://www.esann.org/sites/default/files/proceedings/legacy/es2009-137.pdf):
    B-spline MFs with marginal functions.
-4. [Kolodyazhniy, V. (2011). Multilayer Spline-based Fuzzy Neural Network with Deterministic Initialization. FCTA 2011, 475-481.](https://doi.org/10.5220/0003652604750481):
+5. [Kolodyazhniy, V. (2011). Multilayer Spline-based Fuzzy Neural Network with Deterministic Initialization. FCTA 2011, 475-481.](https://doi.org/10.5220/0003652604750481):
    multilayer networks, linear initialization of layers with a single neuron,
    Rprop with moving knots, cross-entropy.
 
@@ -674,6 +677,20 @@ of the methods you use:
   year={2004},
   publisher={Springer},
   doi={10.1007/978-3-540-30133-2_100}
+}
+
+@inproceedings{bodyanskiy2005,
+  title={Neuro-fuzzy {K}olmogorov's Network},
+  author={Bodyanskiy, Yevgeniy and Gorshkov, Yevgen and
+          Kolodyazhniy, Vitaliy and Poyedyntseva, Valeriya},
+  booktitle={Artificial Neural Networks: Formal Models and Their
+             Applications (ICANN 2005)},
+  series={LNCS},
+  volume={3697},
+  pages={1--6},
+  year={2005},
+  publisher={Springer},
+  doi={10.1007/11550907_1}
 }
 
 @article{kolodyazhniy2007,
