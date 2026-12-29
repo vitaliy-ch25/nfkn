@@ -25,6 +25,8 @@ from .basis import (
     uniform_centers,
 )
 
+BLOCK_ROWS = 20000  # rows evaluated at once when no gradients are needed
+
 
 def _per_input(value, n_inputs: int, name: str) -> list:
     """Expand a scalar to all inputs, or check the length of a sequence."""
@@ -168,7 +170,10 @@ class NFNLayer(nn.Module):
         return parts[0] if self._ordered else torch.cat(parts, 1)[:, self._columns]
 
     def forward(self, x: Tensor) -> Tensor:
-        return self.design(x) @ self.weight.T
+        """Outputs of the neurons. Without gradients, block by block to save memory."""
+        if torch.is_grad_enabled() or len(x) <= BLOCK_ROWS:
+            return self.design(x) @ self.weight.T
+        return torch.cat([self.design(block) @ self.weight.T for block in x.split(BLOCK_ROWS)])
 
     @torch.no_grad()
     def add_offset(self, offset: Tensor) -> None:

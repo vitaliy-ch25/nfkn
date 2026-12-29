@@ -13,9 +13,9 @@ issue to discuss them before starting work.
 
 ## Development setup
 
-Follow the installation in the [README](README.md): clone the repository,
-create the environment with `conda env create -f nfkn.yml` and install the
-package with `pip install -e .`.
+Follow the developer installation in the [README](README.md): clone the
+repository and create the environment with
+`conda env create -f nfkn-dev.yml`.
 
 ## Running the tests
 

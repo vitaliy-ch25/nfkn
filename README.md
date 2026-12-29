@@ -1,5 +1,7 @@
 # nfkn
 
+[![DOI](https://img.shields.io/badge/DOI-10.5281%2Fzenodo.25720814-blue)](https://doi.org/10.5281/zenodo.25720814)
+[![arXiv](https://img.shields.io/badge/arXiv-2612.45126-b31b1b)](https://arxiv.org/abs/2612.45126)
 [![Tests](https://github.com/vitaliy-ch25/nfkn/actions/workflows/tests.yml/badge.svg)](https://github.com/vitaliy-ch25/nfkn/actions/workflows/tests.yml)
 
 Python package for **neuro-fuzzy Kolmogorov's networks (NFKN)**, a family of
@@ -7,18 +9,16 @@ networks with learnable univariate functions on their connections, in the
 spirit of Kolmogorov-Arnold networks (KANs). Built on PyTorch, with a
 scikit-learn interface.
 
-> **Status: first public version.** The API may still change.
-
 ## Overview
 
 An NFKN is a stack of layers of **neo-fuzzy neurons**. Every connection is a
 learnable univariate function, a *synapse*, built from B-spline membership
 functions (MFs), and every node simply adds up its inputs. In KAN terminology,
 it is a KAN without residual branch whose knots are shared by all neurons of a
-layer.
+layer. The relation is described in detail in a [technical note on arXiv](https://arxiv.org/abs/2612.45126).
 
-There are **no activation functions in the nodes**, so deep networks cannot
-suffer from saturated nodes. The only exception is the output of a classifier:
+There are **no activation functions in the nodes**, so deep networks are
+less prone to saturation. The only exception is the output of a classifier:
 logsig with a single output for two classes, softmax for three or more.
 
 Each synapse is a small **fuzzy rule base**: every MF is the condition of one
@@ -26,9 +26,9 @@ rule, and its consequent is a constant (synapse order 0) or a linear function
 of the input (synapse order 1, first-order Takagi-Sugeno).
 
 `nfkn` is a personal hobby project, rooted in the author's research from 2004
-to 2011: a reimplementation of the methods published in that period and of the
-MATLAB code archived on Zenodo, extended by current training methods. It is
-developed in the author's free time and is not affiliated with any employer.
+to 2011: a reimplementation of the methods published in that period, extended by
+current training methods. It is developed in the author's free time and is not
+affiliated with any employer.
 
 ## Key Features
 
@@ -47,45 +47,101 @@ developed in the author's free time and is not affiliated with any employer.
 
 ## Installation
 
-`nfkn` is not on [PyPI](https://pypi.org/) yet and is installed from a clone of
-the repository. Installing directly into your system Python environment is
-discouraged, as it may cause conflicts with other packages. The recommended
-approach is to use [Miniforge](https://conda-forge.org/download/) as the
-package and environment manager to create a dedicated virtual environment.
+`nfkn` is available on [PyPI](https://pypi.org/project/nfkn/) and can be
+installed with `pip`. However, installing directly into your system Python
+environment without a virtual environment is discouraged, as it may cause
+conflicts with other packages. The recommended approach is to use
+[Miniforge](https://conda-forge.org/download/) as the package and environment
+manager to create a dedicated virtual environment, as described below.
 
-Clone the repository to a dedicated directory `YOUR-DIRECTORY`, then create and
-activate the conda environment:
+### Standard installation
+
+Download file [`nfkn.yml`](https://github.com/vitaliy-ch25/nfkn/blob/main/nfkn.yml) to a
+directory of your choice (`YOUR-DIRECTORY`). Navigate to the directory, create
+and activate the conda environment:
+
+```bash
+cd YOUR-DIRECTORY
+conda env create -f nfkn.yml
+conda activate nfkn
+```
+
+The environment configuration file
+[`nfkn.yml`](https://github.com/vitaliy-ch25/nfkn/blob/main/nfkn.yml) uses `conda-forge` as
+the sole package channel for all supporting packages (`numpy`, `pytorch`,
+`scikit-learn`, and `matplotlib` for the examples). `nfkn` itself is installed
+from PyPI via `pip` as part of the environment setup.
+
+### Developer installation
+
+<details markdown="1">
+<summary><strong>Click to expand</strong></summary>
+
+If you intend to follow the development closely or contribute to the package,
+clone the repository first to a dedicated directory `YOUR-DIRECTORY`. Navigate
+to it and clone the repository as follows:
 
 ```bash
 cd YOUR-DIRECTORY
 git clone https://github.com/vitaliy-ch25/nfkn.git
 cd nfkn
-conda env create -f nfkn.yml
+```
+
+Then create and activate the conda environment using the developer
+configuration file [`nfkn-dev.yml`](https://github.com/vitaliy-ch25/nfkn/blob/main/nfkn-dev.yml),
+which installs `nfkn` directly from the cloned directory in editable mode, and
+`pytest` for the tests:
+
+```bash
+conda env create -f nfkn-dev.yml
 conda activate nfkn
 ```
 
-The environment configuration file [`nfkn.yml`](https://github.com/vitaliy-ch25/nfkn/blob/main/nfkn.yml) contains only the
-dependencies (`numpy`, `pytorch`, `scikit-learn`, `matplotlib` for the examples
-and `pytest` for the tests) and uses `conda-forge` as the sole package channel.
-Then install `nfkn` itself with `pip` in the activated environment:
-
-```bash
-pip install -e .
-```
-
-With this editable install, any changes to the source code in the cloned
+With an editable install, any changes to the source code in the cloned
 directory take effect immediately without reinstalling the package.
+
+</details>
 
 ## Updating
 
-Pull the latest version of the repository. If the dependencies in
-[`nfkn.yml`](https://github.com/vitaliy-ch25/nfkn/blob/main/nfkn.yml) have changed, also update the environment:
+### Standard update
+
+Download the latest [`nfkn.yml`](https://github.com/vitaliy-ch25/nfkn/blob/main/nfkn.yml) to
+`YOUR-DIRECTORY`. Navigate to it and run the update command as follows:
+
+```bash
+cd YOUR-DIRECTORY
+conda env update -f nfkn.yml --prune
+```
+
+This updates both the dependencies and `nfkn` itself to the latest released
+version.
+
+### Developer update
+
+<details markdown="1">
+<summary><strong>Click to expand</strong></summary>
+
+Navigate to the cloned repository directory and pull the latest version from
+the main branch:
 
 ```bash
 cd YOUR-DIRECTORY/nfkn
 git pull
-conda env update -f nfkn.yml --prune
 ```
+
+The editable install picks up the changes immediately. If dependencies in
+[`nfkn-dev.yml`](https://github.com/vitaliy-ch25/nfkn/blob/main/nfkn-dev.yml)
+have changed, also run:
+
+```bash
+conda env update -f nfkn-dev.yml --prune
+```
+
+This updates both the dependencies and the `nfkn` package itself to the latest
+version.
+
+</details>
 
 ## Getting Started
 
@@ -318,6 +374,185 @@ Test error: 2.25%
 
 Repeated runs with different values of `random_state` and on different
 software versions gave test errors of 1.9 to 2.3%.
+
+</details>
+
+### Adult (census income)
+
+A single layer for numeric, ordinal and nominal inputs with missing values.
+
+<details markdown="1">
+<summary><strong>Click to expand</strong></summary>
+
+```python
+"""
+Predict from census data whether a person earns more than $50,000 a year. The
+data have numeric, ordinal and nominal inputs and missing values. They are
+downloaded on the first run, and the training takes a few seconds on a CPU.
+"""
+
+import os
+import matplotlib.pyplot as plt
+import numpy as np
+import torch
+from nfkn import NFKNClassifier
+from sklearn.datasets import fetch_file
+from sklearn.metrics import roc_auc_score
+
+# Read data with the original split: 32,561 people for training, 16,281 for testing
+url = "https://archive.ics.uci.edu/ml/machine-learning-databases/adult/"
+train, test = (np.char.strip(np.loadtxt(fetch_file(url + name), delimiter=",", dtype=str,
+                                        comments="|"))
+               for name in ("adult.data", "adult.test"))
+data = np.concatenate([train, test])
+y = np.char.startswith(data[:, 14], ">50K")
+
+# Education is used as an ordinal number, and the sampling weight is left out.
+# Particular capital gains and losses almost determine the income class, so that
+# each amount gets an MF of its own, as in the nominal inputs
+numeric = {"Age": 0, "Education level (1 to 16)": 4, "Hours per week": 12}
+nominal = {"Capital gain": 10, "Capital loss": 11, "Work class": 1, "Marital status": 5,
+           "Occupation": 6, "Relationship": 7, "Race": 8, "Sex": 9, "Native country": 13}
+columns, categories = [data[:, i].astype(float) for i in numeric.values()], {}
+for name, i in nominal.items():
+    categories[name], codes = np.unique(data[:, i], return_inverse=True)
+    columns.append(np.where(data[:, i] == "?", np.nan, codes))  # missing values
+X, n = np.stack(columns, 1), len(train)
+
+# A single layer: the score is a sum of one function per input
+model = NFKNClassifier((), n_mfs=5, order=4, epochs=30, batch_size=256, weight_reg=0.01,
+                       categorical_features=range(len(numeric), X.shape[1]), random_state=0)
+model.fit(X[:n], y[:n])
+
+# Print summary
+n_weights = sum(p.numel() for p in model.network_.parameters())
+print(f"Weights: {n_weights}")
+print(f"Test error: {100 * (1 - model.score(X[n:], y[n:])):.2f}%")
+print(f"Test AUC: {roc_auc_score(y[n:], model.predict_proba(X[n:])[:, 1]):.3f}")
+
+# Visualize five synapses, centered on their mean over the training data
+names = list(numeric) + list(nominal)
+layer = model.network_.layers[0]
+fig, axes = plt.subplots(1, 5, figsize=(15, 4.2), layout="constrained",
+                         gridspec_kw={"width_ratios": [1, 1, 1, 1.1, 1.1]})
+for ax, name in zip(axes, [*numeric, "Marital status", "Occupation"]):
+    i = names.index(name)
+    x = X[:n, i][~np.isnan(X[:n, i])]
+    t = np.linspace(x.min(), x.max(), 200) if name in numeric else np.unique(x)
+    f = layer.synapse(i, torch.tensor(t)).detach().numpy()[:, 0]
+    f = f - layer.synapse(i, torch.tensor(x)).detach().numpy().mean()
+    if name in numeric:
+        ax.plot(t, f, color="#0B3C5D", linewidth=2)
+        ax.axhline(0, color="0.7", linewidth=0.8)
+        ax.set(xlabel=name, ylim=(-3.2, 2.2))
+        ax.margins(x=0)
+    else:
+        order = np.argsort(f)
+        ax.barh(categories[name][t[order].astype(int)], f[order], color="#0B3C5D")
+        ax.axvline(0, color="0.7", linewidth=0.8)
+        ax.set(title=name, xlabel="Contribution to the score")
+axes[0].set_ylabel("Contribution to the score")
+
+# Save results
+result_path = "./results/adult/"
+os.makedirs(result_path, exist_ok=True)
+plt.savefig(result_path + "adult.png", dpi=150)
+plt.show()
+```
+
+Running this code contained in
+[example_adult.py](https://github.com/vitaliy-ch25/nfkn/blob/main/examples/example_adult.py) produces the following text
+output in the terminal
+
+```text
+Weights: 315
+Test error: 12.56%
+Test AUC: 0.929
+```
+
+and the following figure. The network is a sum of one function per input, so
+that the contribution of each input can be read directly. Categories with few
+people, such as Armed-Forces, are estimated from very few examples.
+
+![Example output](https://raw.githubusercontent.com/vitaliy-ch25/nfkn/main/assets/example_adult.png)
+
+</details>
+
+### Census-Income (KDD)
+
+A two-layer network for 200,000 training examples with 40 mostly nominal inputs.
+
+<details markdown="1">
+<summary><strong>Click to expand</strong></summary>
+
+```python
+"""
+Predict from census data whether a person earns more than $50,000 a year, with
+200,000 training examples. Most of the 40 inputs are nominal, and in four of them
+half of the values are missing. The data are downloaded on the first run (10 MB).
+The script takes about a minute on a CPU and needs 5 GB of memory.
+"""
+
+import csv
+import io
+import tarfile
+import zipfile
+import numpy as np
+from nfkn import NFKNClassifier
+from sklearn.datasets import fetch_file
+from sklearn.metrics import average_precision_score, roc_auc_score
+
+# Read data with the original split: 199,523 people for training, 99,762 for testing.
+# The values of each column are replaced by the numbers 0, 1, 2, ...
+file = fetch_file("https://archive.ics.uci.edu/static/public/117/census+income+kdd.zip")
+values, codes, n_rows = [{} for _ in range(42)], [], []
+with zipfile.ZipFile(file) as outer, tarfile.open(fileobj=outer.open("census.tar.gz")) as archive:
+    for ending in (".data", ".test"):
+        name = next(name for name in archive.getnames() if name.endswith(ending))
+        for row in csv.reader(io.TextIOWrapper(archive.extractfile(name)), skipinitialspace=True):
+            codes.append([v.setdefault(s, len(v)) for v, s in zip(values, row)])
+        n_rows.append(len(codes))
+codes, n = np.array(codes), n_rows[0]
+y = codes[:, 41] == values[41]["50000+."]
+
+# Numeric inputs: age, weeks worked, and the logarithms of hourly wage and dividends
+columns = [np.array(list(values[i]), dtype=float)[codes[:, i]] for i in (0, 39, 5, 18)]
+columns[2:] = [np.log10(1 + x) for x in columns[2:]]
+
+# Nominal inputs are all others except the sampling weight (24). Particular capital
+# gains and losses (16, 17) almost determine the income class, so that each amount
+# gets an MF of its own, too
+for i in set(range(41)) - {0, 39, 5, 18, 24}:
+    columns.append(np.where(codes[:, i] == values[i].get("?", -1), np.nan, codes[:, i]))
+X = np.stack(columns, 1)
+
+model = NFKNClassifier((16,), n_mfs=5, order=4, epochs=20, batch_size=512, weight_reg=0.1,
+                       dropout=0.3, categorical_features=range(4, X.shape[1]), random_state=0)
+model.fit(X[:n], y[:n])
+
+# Print summary
+p = model.predict_proba(X[n:])[:, 1]
+print(f"Weights: {sum(w.numel() for w in model.network_.parameters())}")
+print(f"Test accuracy: {100 * np.mean((p > 0.5) == y[n:]):.2f}%")
+print(f"Largest class: {100 * np.mean(~y[n:]):.2f}%")
+print(f"Test AUC: {roc_auc_score(y[n:], p):.3f}")
+print(f"Test average precision: {average_precision_score(y[n:], p):.3f}")
+```
+
+Running this code contained in
+[example_census_income.py](https://github.com/vitaliy-ch25/nfkn/blob/main/examples/example_census_income.py) produces the following text
+output in the terminal
+
+```text
+Weights: 12512
+Test accuracy: 95.84%
+Largest class: 93.80%
+Test AUC: 0.956
+Test average precision: 0.698
+```
+
+The classes are very unbalanced: always predicting the largest class already
+gives an accuracy of 93.8%.
 
 </details>
 
@@ -578,6 +813,10 @@ The data are not part of this package. Please cite the original sources:
   52-59.
 * **Letter recognition** ([CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)):
   [Slate, D. (1991). Letter Recognition [Dataset]. UCI Machine Learning Repository.](https://doi.org/10.24432/C5ZP40)
+* **Adult** ([CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)):
+  [Becker, B., & Kohavi, R. (1996). Adult [Dataset]. UCI Machine Learning Repository.](https://doi.org/10.24432/C5XW20)
+* **Census-Income (KDD)** ([CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)):
+  [Census-Income (KDD) [Dataset] (2000). UCI Machine Learning Repository.](https://doi.org/10.24432/C5N30T)
 * **Mackey-Glass:** [Mackey, M. C., & Glass, L. (1977). Oscillation and chaos in physiological control systems. Science, 197(4300), 287-289.](https://doi.org/10.1126/science.267326)
   The series is taken from the [archived MS-FNN code](https://doi.org/10.5281/zenodo.24889461).
 * **Santa Fe laser:** Weigend, A. S., & Gershenfeld, N. A. (Eds.) (1994). Time
@@ -732,14 +971,31 @@ of the methods you use:
 
 </details>
 
-Archived MATLAB code: [NFKN toolbox](https://doi.org/10.5281/zenodo.24875216),
-[MS-FNN](https://doi.org/10.5281/zenodo.24889461),
-[first-order Takagi-Sugeno synapses](https://doi.org/10.5281/zenodo.25378063).
+### Citing the package
 
-Not from these publications: training with AdamW, batch normalization and
-dropout, orthogonal initialization, centered least squares, zero output for
-unknown categories, and the parametrization of order-1 synapses relative to
-the MF centers.
+To cite the package itself, please use the following reference with the version
+you used:
+
+```text
+Kolodyazhniy, V. (2026). nfkn: Neuro-fuzzy Kolmogorov's networks in PyTorch
+(Version x.y.z) [Computer software]. GitHub:
+https://github.com/vitaliy-ch25/nfkn. DOI:
+https://doi.org/10.5281/zenodo.25720814
+```
+
+The relation of these networks to KANs is described in
+
+```text
+Kolodyazhniy, V. (2026). Neuro-Fuzzy Kolmogorov's Network: Relation to
+Kolmogorov-Arnold Networks and Open-Source Code. arXiv:2612.45126.
+https://arxiv.org/abs/2612.45126
+```
+
+### Differences from the author's early publications
+
+Not from the 2004-2011 publications above: training with AdamW, batch normalization and
+dropout, orthogonal initialization, centered least squares, and synapses of
+order 1.
 
 ## Tests
 
@@ -750,7 +1006,7 @@ python -m pytest tests
 ```
 
 They include scikit-learn's estimator checks. MF values, SVD initialization and
-alternating least squares are compared with the archived MATLAB code; the
+alternating least squares are compared with the original MATLAB code; the
 reference files in `tests/data` were generated by
 `tests/octave/make_reference.m`. Rprop differs from that code after the first
 sign change of a gradient, because PyTorch then skips one step of the weight.
@@ -761,6 +1017,15 @@ Bug reports, questions and suggestions are welcome, see
 [CONTRIBUTING.md](https://github.com/vitaliy-ch25/nfkn/blob/main/CONTRIBUTING.md).
 
 ## Revision History
+
+### [v0.1.1](https://github.com/vitaliy-ch25/nfkn/releases/tag/v0.1.1) - Installation from PyPI, DOI and new examples
+
+- Installation from PyPI, with separate conda files for users (`nfkn.yml`) and
+  developers (`nfkn-dev.yml`)
+- Zenodo DOI, citation of the package and link to the technical note on arXiv
+- New examples: Adult and Census-Income (KDD)
+- Much less memory for large data: orthogonal and linear initialization,
+  validation and prediction evaluate the MFs block by block
 
 ### [v0.1.0](https://github.com/vitaliy-ch25/nfkn/releases/tag/v0.1.0) - First public release
 

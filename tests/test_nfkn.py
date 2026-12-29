@@ -318,6 +318,22 @@ def test_orthogonal_initialization():
         assert not torch.allclose(a.weight, c.weight)
 
 
+@pytest.mark.parametrize("init", ["svd", "orthogonal"])
+def test_evaluation_in_blocks_changes_nothing(init, monkeypatch):
+    x = torch.rand(50, 3, dtype=F64)
+    x[::7, 1] = torch.nan
+    results = []
+    for rows in (50, 8):
+        monkeypatch.setattr("nfkn.network.BLOCK_ROWS", rows)
+        net = NFKN([3, 5, 4, 2], 4, 4)
+        net.layers[0].set_ranges(x)
+        initialize(net, x, init)
+        with torch.no_grad():
+            results.append([net(x)] + [c for layer in net.layers for c in layer.centers])
+    for a, b in zip(*results):
+        torch.testing.assert_close(a, b)
+
+
 @pytest.mark.parametrize("order,synapse_order", [(2, 0), (3, 0), (4, 0), (2, 1), (4, 1)])
 def test_linear_initialization_gives_the_sum_of_the_scaled_inputs(order, synapse_order):
     x = torch.rand(50, 2, dtype=F64)

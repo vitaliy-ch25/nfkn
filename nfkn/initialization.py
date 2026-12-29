@@ -59,16 +59,15 @@ def initialize(net: NFKN, x: Tensor, init: str | Sequence[str] = "svd", seed: in
             raise ValueError(f"Unknown initialization {method!r}.")
     generator = torch.Generator().manual_seed(seed)
     for i, (layer, method) in enumerate(zip(hidden, methods)):
-        b = layer.design(x)
         if method == "svd":
-            w = _svd(layer, b, i + 1, x.shape)
+            w = _svd(layer, layer.design(x), i + 1, x.shape)
         elif method == "linear":
             w = _linear(layer, i + 1)
         else:
             w = torch.empty(layer.weight.shape, dtype=layer.weight.dtype)
             torch.nn.init.orthogonal_(w, generator=generator)
         layer.weight.copy_(w)
-        x = b @ layer.weight.T
+        x = layer(x)
         net.layers[i + 1].set_ranges(x)
 
 
