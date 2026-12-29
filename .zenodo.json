@@ -26,6 +26,11 @@
       "scheme": "url"
     },
     {
+      "identifier": "10.48550/arXiv.2612.45126",
+      "relation": "isDescribedBy",
+      "scheme": "doi"
+    },
+    {
       "identifier": "10.1007/978-3-540-30133-2_100",
       "relation": "cites",
       "scheme": "doi"
@@ -39,6 +44,11 @@
       "identifier": "10.1142/S0218488507004881",
       "relation": "cites",
       "scheme": "doi"
+    },
+    {
+      "identifier": "https://www.esann.org/sites/default/files/proceedings/legacy/es2009-137.pdf",
+      "relation": "cites",
+      "scheme": "url"
     },
     {
       "identifier": "10.5220/0003652604750481",

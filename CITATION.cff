@@ -5,9 +5,10 @@ message: >
   the GitHub repository page.
 title: "nfkn: Neuro-fuzzy Kolmogorov's networks in PyTorch"
 type: software
-version: 0.1.0
-date-released: 2026-12-28
+version: 0.1.1
+date-released: 2026-12-29
 license: MIT
+doi: 10.5281/zenodo.25720814
 repository-code: https://github.com/vitaliy-ch25/nfkn
 url: https://github.com/vitaliy-ch25/nfkn
 keywords:
@@ -24,6 +25,17 @@ authors:
     given-names: Vitaliy
     orcid: https://orcid.org/0009-0002-1717-4958
 references:
+  - type: article
+    title: >
+      Neuro-Fuzzy Kolmogorov's Network: Relation to Kolmogorov-Arnold
+      Networks and Open-Source Code
+    authors:
+      - family-names: Kolodyazhniy
+        given-names: Vitaliy
+        orcid: https://orcid.org/0009-0002-1717-4958
+    year: 2026
+    doi: 10.48550/arXiv.2612.45126
+    url: https://arxiv.org/abs/2612.45126
   - type: conference-paper
     title: Fuzzy Kolmogorov's Network
     authors:
@@ -51,7 +63,7 @@ references:
     start: 1
     end: 6
     year: 2005
-    doi: 10.1007/11550907_1    
+    doi: 10.1007/11550907_1
   - type: conference-paper
     title: >
       Multilayer Spline-based Fuzzy Neural Network with Deterministic

@@ -29,6 +29,7 @@ dependencies = ["numpy", "torch>=2.2", "scikit-learn>=1.6"]
 Homepage = "https://github.com/vitaliy-ch25/nfkn"
 Documentation = "https://github.com/vitaliy-ch25/nfkn#readme"
 "Bug Tracker" = "https://github.com/vitaliy-ch25/nfkn/issues"
+"Technical Note" = "https://arxiv.org/abs/2612.45126"
 
 [project.optional-dependencies]
 dev = ["pytest"]
