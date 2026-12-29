@@ -6,7 +6,9 @@ The script takes about a minute on a CPU and needs 5 GB of memory.
 """
 
 import csv
-import gzip
+import io
+import tarfile
+import zipfile
 import numpy as np
 from nfkn import NFKNClassifier
 from sklearn.datasets import fetch_file
@@ -14,13 +16,14 @@ from sklearn.metrics import average_precision_score, roc_auc_score
 
 # Read data with the original split: 199,523 people for training, 99,762 for testing.
 # The values of each column are replaced by the numbers 0, 1, 2, ...
-url = "https://kdd.ics.uci.edu/databases/census-income/"
+file = fetch_file("https://archive.ics.uci.edu/static/public/117/census+income+kdd.zip")
 values, codes, n_rows = [{} for _ in range(42)], [], []
-for name in ("census-income.data.gz", "census-income.test.gz"):
-    with gzip.open(fetch_file(url + name), "rt") as file:
-        for row in csv.reader(file, skipinitialspace=True):
+with zipfile.ZipFile(file) as outer, tarfile.open(fileobj=outer.open("census.tar.gz")) as archive:
+    for ending in (".data", ".test"):
+        name = next(name for name in archive.getnames() if name.endswith(ending))
+        for row in csv.reader(io.TextIOWrapper(archive.extractfile(name)), skipinitialspace=True):
             codes.append([v.setdefault(s, len(v)) for v, s in zip(values, row)])
-    n_rows.append(len(codes))
+        n_rows.append(len(codes))
 codes, n = np.array(codes), n_rows[0]
 y = codes[:, 41] == values[41]["50000+."]
 
