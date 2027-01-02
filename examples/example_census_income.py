@@ -39,7 +39,8 @@ for i in set(range(41)) - {0, 39, 5, 18, 24}:
 X = np.stack(columns, 1)
 
 model = NFKNClassifier((16,), n_mfs=5, order=4, epochs=20, batch_size=512, weight_reg=0.1,
-                       dropout=0.3, categorical_features=range(4, X.shape[1]), random_state=0)
+                       dropout=0.3, categorical_features=range(4, X.shape[1]), device="auto",
+                       dtype="float32", random_state=0, verbose=True)
 model.fit(X[:n], y[:n])
 
 # Print summary

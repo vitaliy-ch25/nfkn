@@ -22,7 +22,8 @@ series = np.load(file).ravel()[: n_train + n_test].astype(float)
 rows = np.lib.stride_tricks.sliding_window_view(series[:n_train], n_delays + 1)
 
 # Hidden layer trained by Rprop, output layer by least squares, cubic MFs
-model = NFKNRegressor((8,), n_mfs=[4, 9], order=4, method="rprop_ls", epochs=500)
+model = NFKNRegressor((8,), n_mfs=[4, 9], order=4, method="rprop_ls", epochs=500,
+                      verbose=True)
 model.fit(rows[:, :-1], rows[:, -1])
 
 # Iterated prediction: every prediction becomes an input of the following ones

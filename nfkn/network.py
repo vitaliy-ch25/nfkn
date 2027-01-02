@@ -19,13 +19,14 @@ from torch import Tensor, nn
 
 from .basis import (
     ORDERS,
+    active_mfs,
     bspline_basis,
     category_basis,
-    linear_consequent_basis,
     uniform_centers,
 )
 
 BLOCK_ROWS = 20000  # rows evaluated at once when no gradients are needed
+STORED_BYTES = 10**9  # largest intermediate result that is kept for all rows
 
 
 def _per_input(value, n_inputs: int, name: str) -> list:
@@ -42,20 +43,17 @@ class NFNLayer(nn.Module):
     """
     A layer of neo-fuzzy neurons, y_j = sum_i f_{j,i}(x_i).
 
-    A synapse of order 0 has constant consequents,
-    f(x) = sum_k mu_k(x) w_k. A synapse of order 1 has linear (first-order
-    Takagi-Sugeno) consequents, f(x) = sum_k mu_k(x) (w_k + v_k u_k), where
-    u_k = (x - c_k) / h is the distance from the MF center in units of the
-    center spacing. In this form a synapse is stretched along with its MFs
-    whenever these are moved to a new range.
+    Each synapse is f(x) = sum_k mu_k(x) w_k, a set of fuzzy rules with constant
+    consequents w_k. Outside the range of its MFs it is constant or, for MF
+    orders 3 and 4, levels off within one or two center spacings.
 
-    Outside the range of its MFs, a synapse of order 0 is constant or, for
-    MF orders 3 and 4, levels off within one or two center spacings. In a
-    synapse of order 1, the linear consequent of the outermost MF continues.
+    A missing value (NaN) or a category that does not occur in the training data
+    activates none of these rules, but the rule "IF x is unknown THEN w", whose
+    consequents are in ``unknown``, one row per neuron and one column per input.
+    They are zero for a new layer.
 
-    The MFs of an input are shared by all neurons. Their number and order and
-    the synapse order can differ between inputs. The nodes are linear, there
-    is no bias.
+    The MFs of an input are shared by all neurons. Their number and order can
+    differ between inputs. The nodes are linear, there is no bias.
 
     Parameters
     ----------
@@ -64,25 +62,17 @@ class NFNLayer(nn.Module):
             Number of equidistant MF centers over the range of the input. Orders 3
             and 4 add two marginal MFs. ``None`` is allowed for order 1 only and
             gives one box per distinct training value, for categorical inputs.
-            A category that does not occur in the training data gives zero output.
         order : int or a sequence with one entry per input
             MF order: 1 (box), 2 (triangular), 3 (quadratic) or 4 (cubic).
-        synapse_order : int or a sequence with one entry per input
-            0 (constant consequents) or 1 (linear consequents).
     """
 
-    def __init__(self, n_inputs: int, n_outputs: int, n_mfs=5, order=2, synapse_order=0,
-                 *, dtype=None, device=None):
+    def __init__(self, n_inputs: int, n_outputs: int, n_mfs=5, order=2, *,
+                 dtype=None, device=None):
         super().__init__()
         self.n_inputs, self.n_outputs = n_inputs, n_outputs
         self.n_mfs = _per_input(n_mfs, n_inputs, "n_mfs")
         self.order = _per_input(order, n_inputs, "order")
-        self.synapse_order = _per_input(synapse_order, n_inputs, "synapse_order")
-        for m, q, p in zip(self.n_mfs, self.order, self.synapse_order):
-            if p not in (0, 1):
-                raise ValueError(f"synapse_order must be 0 or 1, got {p}.")
-            if m is None and p != 0:
-                raise ValueError("Categorical inputs (n_mfs=None) require synapse_order 0.")
+        for m, q in zip(self.n_mfs, self.order):
             if q not in ORDERS:
                 raise ValueError(f"MF order must be one of {ORDERS}, got {q}.")
             if m is None and q != 1:
@@ -95,8 +85,10 @@ class NFNLayer(nn.Module):
                 torch.zeros(1, **self._kw), torch.ones(1, **self._kw), m, q)[0]
             for m, q in zip(self.n_mfs, self.order)
         ]
+        self.uniform = [True] * n_inputs  # equidistant centers, see set_centers
         self._regroup()
         self.weight = nn.Parameter(torch.zeros(n_outputs, self.n_weights, **self._kw))
+        self.register_buffer("unknown", torch.zeros(n_outputs, n_inputs, **self._kw))
 
     # -- membership functions -------------------------------------------------
 
@@ -107,16 +99,23 @@ class NFNLayer(nn.Module):
 
     @property
     def weights_per_input(self) -> list[int]:
-        """Weights per neuron and input; order-1 synapses have two per MF."""
-        return [len(c) * (1 + p) for c, p in zip(self.centers, self.synapse_order)]
+        """Weights per neuron and input, one per MF."""
+        return [len(c) for c in self.centers]
 
     @property
     def n_weights(self) -> int:
         """Number of weights per neuron, i.e. of columns of the design matrix."""
         return sum(self.weights_per_input)
 
-    def _kind(self, i: int) -> tuple[int, int, bool]:
-        return self.order[i], self.synapse_order[i], self.n_mfs[i] is None
+    @property
+    def owner(self) -> Tensor:
+        """Input that each column of the design matrix belongs to, shape (n_weights,)."""
+        # On the CPU: wrong results on an Intel Arc 140V with PyTorch 2.16
+        owner = torch.repeat_interleave(torch.tensor(self.weights_per_input))
+        return owner.to(self.weight.device)
+
+    def _kind(self, i: int) -> tuple[int, bool, bool]:
+        return self.order[i], self.n_mfs[i] is None, self.uniform[i]
 
     def _regroup(self) -> None:
         """Group inputs with equal order and MF count for joint evaluation."""
@@ -124,56 +123,104 @@ class NFNLayer(nn.Module):
         for i, c in enumerate(self.centers):
             groups.setdefault((self._kind(i), len(c)), []).append(i)
         start = torch.tensor([0, *self.weights_per_input]).cumsum(0)
+        device = self.centers[0].device
         self._groups, position = [], []
         for (kind, k), idx in groups.items():
-            self._groups.append((kind, idx, torch.stack([self.centers[i] for i in idx])))
-            position += [int(start[i]) + j for i in idx for j in range(k * (1 + kind[1]))]
-        # Marks the columns with the plain MFs, which sum to 1 for each input
-        self._constant = torch.cat([
-            torch.arange(len(c) * (1 + p)) < len(c)
-            for c, p in zip(self.centers, self.synapse_order)]).to(self.centers[0].device)
+            self._groups.append((kind, torch.tensor(idx, device=device),
+                                 torch.stack([self.centers[i] for i in idx])))
+            position += [int(start[i]) + j for i in idx for j in range(k)]
         # Column of the grouped matrix that holds each function in input order
-        self._columns = torch.argsort(torch.tensor(position, dtype=torch.long))
+        self._columns = torch.argsort(torch.tensor(position, dtype=torch.long)).to(device)
         self._ordered = len(groups) == 1
 
-    def set_ranges(self, x: Tensor) -> None:
-        """Place the MFs over the range of each column of x, ignoring NaN."""
+    def set_ranges(self, x: Tensor, keep_free: bool = False) -> None:
+        """
+        Place the MFs evenly over the range of each column of x, ignoring NaN.
+
+        With ``keep_free``, inputs with centers from :meth:`set_centers` stay unchanged.
+        """
         x = x.detach()
-        missing = torch.isnan(x)
-        lo = torch.where(missing, torch.inf, x).amin(0)
-        hi = torch.where(missing, -torch.inf, x).amax(0)
+        # Block by block, because torch.where makes a copy
+        lo = torch.stack([torch.where(torch.isnan(block), torch.inf, block).amin(0)
+                          for block in x.split(BLOCK_ROWS)]).amin(0)
+        hi = torch.stack([torch.where(torch.isnan(block), -torch.inf, block).amax(0)
+                          for block in x.split(BLOCK_ROWS)]).amax(0)
         empty = lo > hi
         lo, hi = torch.where(empty, 0.0, lo), torch.where(empty, 1.0, hi)
         if not (torch.isfinite(lo).all() and torch.isfinite(hi).all()):
             raise ValueError("Infinite values are not allowed in the training data.")
         resized = False
         for i, (m, q) in enumerate(zip(self.n_mfs, self.order)):
+            if keep_free and not self.uniform[i]:
+                continue
             if m is None:
-                c = torch.unique(x[~missing[:, i], i])
+                column = x[:, i].cpu()
+                c = torch.unique(column[~torch.isnan(column)]).to(x.device)
                 c = c if len(c) else lo[i : i + 1]
                 resized |= len(c) != len(self.centers[i])
             else:
                 c = uniform_centers(lo[i : i + 1], hi[i : i + 1], m, q)[0]
-            self.centers[i] = c
+            self.centers[i], self.uniform[i] = c, True
         self._regroup()
         if resized:
             self.weight = nn.Parameter(torch.zeros(self.n_outputs, self.n_weights, **self._kw))
 
-    def design(self, x: Tensor) -> Tensor:
+    def set_centers(self, i: int, centers) -> None:
         """
-        Matrix that multiplies the weights, shape (N, n_weights).
+        Place the triangular MFs of input i freely. Meant for the first layer.
 
-        For each input it holds the MF values mu_k, followed by mu_k u_k for
-        synapses of order 1.
+        The active MFs are then searched instead of calculated by a division.
+        :func:`nfkn.train` keeps these centers in the first layer, while it always
+        places the MFs of the following layers itself.
         """
-        parts = [_design(x[:, idx], c, *kind).flatten(1) for kind, idx, c in self._groups]
-        return parts[0] if self._ordered else torch.cat(parts, 1)[:, self._columns]
+        c = torch.as_tensor(centers, dtype=self.weight.dtype, device=self.weight.device)
+        if self.n_mfs[i] is None or self.order[i] != 2:
+            raise ValueError("Only triangular MFs (order 2) can have any centers.")
+        if c.shape != self.centers[i].shape or not (c[1:] > c[:-1]).all():
+            raise ValueError(f"Expected {len(self.centers[i])} increasing centers.")
+        self.centers[i], self.uniform[i] = c.clone(), False
+        self._regroup()
+
+    def design(self, x: Tensor) -> Tensor:
+        """MF values of all inputs, which multiply the weights, shape (N, n_weights)."""
+        # index_select, because x[:, idx] is reported to fail on some integrated Intel GPUs
+        if self._ordered:  # one group with all inputs
+            kind, _, c = self._groups[0]
+            return _design(x, c, *kind).flatten(1)
+        parts = [_design(x.index_select(1, idx), c, *kind).flatten(1)
+                 for kind, idx, c in self._groups]
+        return torch.cat(parts, 1).index_select(1, self._columns)
+
+    def active(self, x: Tensor) -> tuple[Tensor, Tensor]:
+        """Columns and values of the entries of the design matrix that can be nonzero."""
+        start = torch.tensor([0, *self.weights_per_input]).cumsum(0).to(x.device)
+        index, values = [], []
+        for kind, idx, c in self._groups:
+            j, v = active_mfs(x.index_select(1, idx), c, *kind)
+            index.append((j + start.index_select(0, idx)[:, None]).flatten(1))
+            values.append(v.flatten(1))
+        return torch.cat(index, 1), torch.cat(values, 1)
+
+    def is_unknown(self, x: Tensor) -> Tensor:
+        """True for missing values and unknown categories, shape (N, n_inputs)."""
+        unknown = torch.isnan(x)
+        for i, m in enumerate(self.n_mfs):
+            if m is None:
+                _, known = active_mfs(x[:, i : i + 1], self.centers[i][None], 1, categorical=True)
+                unknown[:, i] = known[:, 0, 0] == 0
+        return unknown
 
     def forward(self, x: Tensor) -> Tensor:
         """Outputs of the neurons. Without gradients, block by block to save memory."""
         if torch.is_grad_enabled() or len(x) <= BLOCK_ROWS:
-            return self.design(x) @ self.weight.T
-        return torch.cat([self.design(block) @ self.weight.T for block in x.split(BLOCK_ROWS)])
+            return self.design(x) @ self.weight.T + self.is_unknown(x).to(x.dtype) @ self.unknown.T
+        return _by_blocks(self, x, self.n_outputs)
+
+    @torch.no_grad()
+    def synapse_means(self, mean: Tensor) -> Tensor:
+        """Mean output of each synapse, shape as ``unknown``, for given mean MF values."""
+        parts = (self.weight * mean).split(self.weights_per_input, 1)
+        return torch.stack([part.sum(1) for part in parts], 1)
 
     @torch.no_grad()
     def add_offset(self, offset: Tensor) -> None:
@@ -182,7 +229,7 @@ class NFNLayer(nn.Module):
 
         Exact for complete rows, because the MFs of each input sum to 1.
         """
-        self.weight += (offset[:, None] / self.n_inputs) * self._constant
+        self.weight += offset[:, None] / self.n_inputs
 
     # -- inspection -----------------------------------------------------------
 
@@ -194,21 +241,27 @@ class NFNLayer(nn.Module):
     @torch.no_grad()
     def synapse(self, i: int, x: Tensor) -> Tensor:
         """Outputs f_{j,i}(x) of the synapses of input i, shape (N, n_outputs)."""
-        b = _design(x.reshape(-1, 1), self.centers[i][None], *self._kind(i))[:, 0]
-        return b @ self.weight[:, self.input_slice(i)].T
+        x = torch.as_tensor(x, dtype=self.weight.dtype, device=self.weight.device).reshape(-1, 1)
+        b = _design(x, self.centers[i][None], *self._kind(i))[:, 0]
+        out = b @ self.weight[:, self.input_slice(i)].T
+        known = b.sum(1, keepdim=True) > 0
+        return torch.where(known, out, self.unknown[:, i])
 
     # The centers depend on the training data and are part of the state
     def get_extra_state(self):
-        return {"centers": [c.clone() for c in self.centers]}
+        return {"centers": [c.clone() for c in self.centers], "uniform": list(self.uniform)}
 
     def set_extra_state(self, state) -> None:
         self.centers = [c.clone() for c in state["centers"]]
+        self.uniform = list(state.get("uniform", [True] * self.n_inputs))
         self._regroup()
 
     def _load_from_state_dict(self, state_dict, prefix, *args, **kwargs):
         w = state_dict.get(prefix + "weight")
         if w is not None and w.shape != self.weight.shape:  # categorical inputs
             self.weight = nn.Parameter(torch.zeros_like(w))
+        if w is not None:  # saved by version 0.1
+            state_dict.setdefault(prefix + "unknown", torch.zeros_like(self.unknown))
         super()._load_from_state_dict(state_dict, prefix, *args, **kwargs)
 
     def _apply(self, fn, *args, **kwargs):
@@ -219,16 +272,21 @@ class NFNLayer(nn.Module):
         return self
 
     def extra_repr(self) -> str:
-        return (f"{self.n_inputs}, {self.n_outputs}, n_mfs={self.n_mfs}, order={self.order}, "
-                f"synapse_order={self.synapse_order}")
+        return f"{self.n_inputs}, {self.n_outputs}, n_mfs={self.n_mfs}, order={self.order}"
 
 
-def _design(x: Tensor, centers: Tensor, order: int, synapse_order: int, categorical: bool):
+def _by_blocks(f, x: Tensor, n_outputs: int) -> Tensor:
+    """f(x), block by block. Joining the blocks at the end would need twice the memory."""
+    out = x.new_empty(len(x), n_outputs)
+    for rows, block in zip(out.split(BLOCK_ROWS), x.split(BLOCK_ROWS)):
+        rows.copy_(f(block))
+    return out
+
+
+def _design(x: Tensor, centers: Tensor, order: int, categorical: bool, uniform: bool):
     if categorical:
         return category_basis(x, centers)
-    if synapse_order == 1:
-        return linear_consequent_basis(x, centers, order)
-    return bspline_basis(x, centers, order)
+    return bspline_basis(x, centers, order, uniform)
 
 
 class NFKN(nn.Module):
@@ -240,7 +298,7 @@ class NFKN(nn.Module):
         layer_sizes : sequence of int
             Number of inputs, of neurons in each hidden layer, and of outputs.
             ``[d, Q]`` has a single layer, ``[d, n, Q]`` is the classic FKN/NFKN.
-        n_mfs, order, synapse_order : int, or a sequence with one entry per layer
+        n_mfs, order : int, or a sequence with one entry per layer
             Every entry is passed to :class:`NFNLayer`, so it can again be a
             sequence with one value per input of that layer.
         output_activation : None, "logsig" or "softmax"
@@ -249,8 +307,8 @@ class NFKN(nn.Module):
             or more classes. All other nodes are always linear.
     """
 
-    def __init__(self, layer_sizes: Sequence[int], n_mfs=5, order=2, synapse_order=0,
-                 *, output_activation=None, dtype=None, device=None):
+    def __init__(self, layer_sizes: Sequence[int], n_mfs=5, order=2, *,
+                 output_activation=None, dtype=None, device=None):
         super().__init__()
         self.output_activation = output_activation
         sizes = [int(n) for n in layer_sizes]
@@ -266,9 +324,8 @@ class NFKN(nn.Module):
         n_layers = len(sizes) - 1
         n_mfs = _per_layer(n_mfs, n_layers, "n_mfs")
         order = _per_layer(order, n_layers, "order")
-        synapse_order = _per_layer(synapse_order, n_layers, "synapse_order")
         self.layers = nn.ModuleList(
-            NFNLayer(sizes[i], sizes[i + 1], n_mfs[i], order[i], synapse_order[i],
+            NFNLayer(sizes[i], sizes[i + 1], n_mfs[i], order[i],
                      dtype=dtype, device=device)
             for i in range(n_layers)
         )
@@ -284,6 +341,8 @@ class NFKN(nn.Module):
 
     def linear_output(self, x: Tensor) -> Tensor:
         """Sums of the output nodes, i.e. before the output activation."""
+        if not torch.is_grad_enabled() and len(x) > BLOCK_ROWS:  # never all hidden outputs
+            return _by_blocks(self.linear_output, x, self.layers[-1].n_outputs)
         for layer in self.layers:
             x = layer(x)
         return x

@@ -2,12 +2,15 @@
 
 [![DOI](https://img.shields.io/badge/DOI-10.5281%2Fzenodo.25720814-blue)](https://doi.org/10.5281/zenodo.25720814)
 [![arXiv](https://img.shields.io/badge/arXiv-2612.45126-b31b1b)](https://arxiv.org/abs/2612.45126)
+[![Documentation](https://readthedocs.org/projects/nfkn/badge/?version=stable)](https://nfkn.readthedocs.io)
 [![Tests](https://github.com/vitaliy-ch25/nfkn/actions/workflows/tests.yml/badge.svg)](https://github.com/vitaliy-ch25/nfkn/actions/workflows/tests.yml)
 
 Python package for **neuro-fuzzy Kolmogorov's networks (NFKN)**, a family of
 networks with learnable univariate functions on their connections, in the
 spirit of Kolmogorov-Arnold networks (KANs). Built on PyTorch, with a
 scikit-learn interface.
+
+Documentation: [nfkn.readthedocs.io](https://nfkn.readthedocs.io)
 
 ## Overview
 
@@ -22,8 +25,7 @@ less prone to saturation. The only exception is the output of a classifier:
 logsig with a single output for two classes, softmax for three or more.
 
 Each synapse is a small **fuzzy rule base**: every MF is the condition of one
-rule, and its consequent is a constant (synapse order 0) or a linear function
-of the input (synapse order 1, first-order Takagi-Sugeno).
+rule, and its consequent is a constant.
 
 `nfkn` is a personal hobby project, rooted in the author's research from 2004
 to 2011: a reimplementation of the methods published in that period, extended by
@@ -37,9 +39,10 @@ affiliated with any employer.
 * **B-Spline MFs:** Orders 1 (box), 2 (triangular), 3 (quadratic) and
   4 (cubic), shared by all neurons of a layer.
 * **Current and Classic Training:** AdamW with batch normalization and optional
-  dropout, Rprop, and alternating least squares.
-* **Tabular Data:** Missing values need no imputation, and categorical inputs
-  need no one-hot encoding.
+  dropout, L-BFGS, Rprop, Rprop (hidden layers) + least squares (output layer),
+  and alternating least squares.
+* **No Data Transformations Needed:** Numeric inputs need no scaling, categorical
+  inputs no one-hot encoding, and missing values no imputation.
 * **Reproducible Start:** Deterministic initialization by singular value
   decomposition (SVD), or random orthogonal weights.
 * **Scikit-learn Compatible:** `NFKNRegressor` and `NFKNClassifier` work with
@@ -188,7 +191,6 @@ net = NFKN(
     [3, 4, 1],                   # 3 inputs, 4 hidden neurons, 1 output
     n_mfs=[[5, 7, None], 6],     # None: one box per category
     order=[[2, 4, 1], 2],
-    synapse_order=[[0, 1, 0], 0],
 )
 x = torch.rand(200, 3, dtype=torch.float64)
 x[:, 2] = torch.randint(0, 4, (200,))
@@ -236,7 +238,7 @@ X, y = np.vstack([spiral, -spiral]), np.repeat([-1, 1], 97)
 
 # Two hidden layers with 4 neurons each, cubic MFs, all points in one batch
 model = NFKNClassifier((4, 4), n_mfs=[4, 3, 2], order=4, epochs=500, lr=0.2,
-                       batch_size=len(X))
+                       batch_size=len(X), verbose=True)
 model.fit(X, y)
 
 # Print summary
@@ -354,7 +356,8 @@ X, y = data[:, 1:].astype(float), data[:, 0]
 X_train, X_test, y_train, y_test = X[:16000], X[16000:], y[:16000], y[16000:]
 
 model = NFKNClassifier((38, 38), n_mfs=[4, 7, 7], order=4, epochs=400, batch_size=256,
-                       weight_reg=0.1, random_state=0)
+                       weight_reg=0.1, device="auto",
+                       dtype="float32", random_state=0, verbose=True)
 model.fit(X_train, y_train)
 
 # Print summary
@@ -369,7 +372,7 @@ output in the terminal
 
 ```text
 Weights: 25536
-Test error: 2.25%
+Test error: 2.00%
 ```
 
 Repeated runs with different values of `random_state` and on different
@@ -394,7 +397,6 @@ downloaded on the first run, and the training takes a few seconds on a CPU.
 import os
 import matplotlib.pyplot as plt
 import numpy as np
-import torch
 from nfkn import NFKNClassifier
 from sklearn.datasets import fetch_file
 from sklearn.metrics import roc_auc_score
@@ -421,7 +423,8 @@ X, n = np.stack(columns, 1), len(train)
 
 # A single layer: the score is a sum of one function per input
 model = NFKNClassifier((), n_mfs=5, order=4, epochs=30, batch_size=256, weight_reg=0.01,
-                       categorical_features=range(len(numeric), X.shape[1]), random_state=0)
+                       categorical_features=range(len(numeric), X.shape[1]), device="auto",
+                       dtype="float32", random_state=0, verbose=True)
 model.fit(X[:n], y[:n])
 
 # Print summary
@@ -439,8 +442,8 @@ for ax, name in zip(axes, [*numeric, "Marital status", "Occupation"]):
     i = names.index(name)
     x = X[:n, i][~np.isnan(X[:n, i])]
     t = np.linspace(x.min(), x.max(), 200) if name in numeric else np.unique(x)
-    f = layer.synapse(i, torch.tensor(t)).detach().numpy()[:, 0]
-    f = f - layer.synapse(i, torch.tensor(x)).detach().numpy().mean()
+    f = layer.synapse(i, t).cpu().numpy()[:, 0]
+    f = f - layer.synapse(i, x).cpu().numpy().mean()
     if name in numeric:
         ax.plot(t, f, color="#0B3C5D", linewidth=2)
         ax.axhline(0, color="0.7", linewidth=0.8)
@@ -466,8 +469,8 @@ output in the terminal
 
 ```text
 Weights: 315
-Test error: 12.56%
-Test AUC: 0.929
+Test error: 12.55%
+Test AUC: 0.928
 ```
 
 and the following figure. The network is a sum of one function per input, so
@@ -527,7 +530,8 @@ for i in set(range(41)) - {0, 39, 5, 18, 24}:
 X = np.stack(columns, 1)
 
 model = NFKNClassifier((16,), n_mfs=5, order=4, epochs=20, batch_size=512, weight_reg=0.1,
-                       dropout=0.3, categorical_features=range(4, X.shape[1]), random_state=0)
+                       dropout=0.3, categorical_features=range(4, X.shape[1]), device="auto",
+                       dtype="float32", random_state=0, verbose=True)
 model.fit(X[:n], y[:n])
 
 # Print summary
@@ -545,14 +549,72 @@ output in the terminal
 
 ```text
 Weights: 12512
-Test accuracy: 95.84%
+Test accuracy: 95.81%
 Largest class: 93.80%
 Test AUC: 0.956
-Test average precision: 0.698
+Test average precision: 0.697
 ```
 
 The classes are very unbalanced: always predicting the largest class already
 gives an accuracy of 93.8%.
+
+</details>
+
+### Forest cover type
+
+A network with three hidden layers for 580,000 examples with 7 classes.
+
+<details markdown="1">
+<summary><strong>Click to expand</strong></summary>
+
+```python
+"""
+Predict the forest cover type from cartographic data: 581,012 places, 7 classes.
+The data are downloaded on the first run (11 MB). Training takes about 20 minutes
+on two CPU cores, considerably less on a modern PC with a GPU, and needs about
+3 GB of memory.
+"""
+
+import numpy as np
+from nfkn import NFKNClassifier
+from sklearn.datasets import fetch_covtype
+from sklearn.model_selection import train_test_split
+
+# 10 numeric inputs, followed by indicator columns for 4 wilderness areas and 40
+# soil types, which are turned back into two nominal inputs
+data, y = fetch_covtype(return_X_y=True)
+X = np.column_stack([data[:, :10], data[:, 10:14].argmax(1), data[:, 14:].argmax(1)])
+
+# Test set with 20% of the data, validation set with 20% of the rest, not used here
+X_train, X_test, y_train, y_test = train_test_split(
+    X, y, test_size=116203, stratify=y, random_state=0)
+X_train, X_val, y_train, y_val = train_test_split(
+    X_train, y_train, test_size=92962, stratify=y_train, random_state=0)
+
+# Three hidden layers with 128 neurons each; more MFs for the numeric inputs
+model = NFKNClassifier((128, 128, 128), n_mfs=[15, 5, 5, 5], order=4, init="svd",
+                       epochs=50, batch_size=1024, weight_reg=0.01, dropout=0.05,
+                       categorical_features=[10, 11], device="auto",
+                       dtype="float32", random_state=0, verbose=True)
+model.fit(X_train, y_train)
+
+# Print summary
+n_weights = sum(p.numel() for p in model.network_.parameters())
+print(f"Weights: {n_weights}")
+print(f"Test accuracy: {100 * model.score(X_test, y_test):.2f}%")
+```
+
+Running this code contained in
+[example_covertype.py](https://github.com/vitaliy-ch25/nfkn/blob/main/examples/example_covertype.py) produces the following text
+output in the terminal
+
+```text
+Weights: 263040
+Test accuracy: 97.28%
+```
+
+The numeric inputs get more MFs in the first layer than the neurons in the
+following ones, because the cover type depends on them in fine detail.
 
 </details>
 
@@ -637,7 +699,7 @@ output in the terminal
 ```text
 Weights: 450
 NRMSE for 1000 steps: 0.0039
-NRMSE for 2000 steps: 0.8348
+NRMSE for 2000 steps: 0.8347
 ```
 
 and the following figure. The series is chaotic: after about 1200 steps, the
@@ -679,7 +741,8 @@ series = np.load(file).ravel()[: n_train + n_test].astype(float)
 rows = np.lib.stride_tricks.sliding_window_view(series[:n_train], n_delays + 1)
 
 # Hidden layer trained by Rprop, output layer by least squares, cubic MFs
-model = NFKNRegressor((8,), n_mfs=[4, 9], order=4, method="rprop_ls", epochs=500)
+model = NFKNRegressor((8,), n_mfs=[4, 9], order=4, method="rprop_ls", epochs=500,
+                      verbose=True)
 model.fit(rows[:, :-1], rows[:, -1])
 
 # Iterated prediction: every prediction becomes an input of the following ones
@@ -754,7 +817,7 @@ X_train, X_test, y_train, y_test = train_test_split(X, y, random_state=0)
 # Three hidden neurons; cubic MFs in the hidden layer, triangular ones in the
 # output layer, as required for alternating least squares
 model = NFKNRegressor((3,), n_mfs=4, order=[4, 2], method="als", epochs=50,
-                      weight_reg=0.01)
+                      weight_reg=0.01, verbose=True)
 model.fit(X_train, y_train)
 
 # Print summary
@@ -790,7 +853,7 @@ output in the terminal
 
 ```text
 Weights: 102, rules: 42
-Test R²: 0.951
+Test R²: 0.957
 ```
 
 and the following figure. Because of the noise, even the true function only
@@ -817,6 +880,8 @@ The data are not part of this package. Please cite the original sources:
   [Becker, B., & Kohavi, R. (1996). Adult [Dataset]. UCI Machine Learning Repository.](https://doi.org/10.24432/C5XW20)
 * **Census-Income (KDD)** ([CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)):
   [Census-Income (KDD) [Dataset] (2000). UCI Machine Learning Repository.](https://doi.org/10.24432/C5N30T)
+* **Forest cover type** ([CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)):
+  [Blackard, J. (1998). Covertype [Dataset]. UCI Machine Learning Repository.](https://doi.org/10.24432/C50K5N)
 * **Mackey-Glass:** [Mackey, M. C., & Glass, L. (1977). Oscillation and chaos in physiological control systems. Science, 197(4300), 287-289.](https://doi.org/10.1126/science.267326)
   The series is taken from the [archived MS-FNN code](https://doi.org/10.5281/zenodo.24889461).
 * **Santa Fe laser:** Weigend, A. S., & Gershenfeld, N. A. (Eds.) (1994). Time
@@ -830,7 +895,8 @@ The data are not part of this package. Please cite the original sources:
 
 | `method` | Hidden layers | Output layer | MFs of later layers | Suitable for |
 |---|---|---|---|---|
-| `"adamw"` (default) | AdamW | AdamW | mean ± 2σ (batch normalization) | all networks |
+| `"adamw"` (default) | AdamW | AdamW | mean ± 3σ (batch normalization) | all networks |
+| `"lbfgs"` | L-BFGS | L-BFGS | mean ± 3σ (normalization over all rows) | all networks, smooth functions with little noise |
 | `"rprop"` | Rprop | Rprop | current [min, max] | all networks |
 | `"rprop_ls"` | Rprop | least squares | current [min, max] | linear outputs |
 | `"als"` | least squares | least squares | [0, 1], weights rescaled | linear outputs, two layers |
@@ -839,43 +905,91 @@ The loss follows from the outputs: squared error for linear outputs,
 cross-entropy for logsig and softmax. `NFKNClassifier` chooses the outputs that
 fit the method.
 
+* **MF ranges with AdamW and L-BFGS:** The mean and standard deviation σ of each
+  hidden output determine where the MFs of the next layer lie. The two marginal
+  MFs of orders 3 and 4 are centered at the mean ± 3σ, the outermost triangular
+  MFs at the mean ± 2.5σ. These numbers rarely need a
+  change, but `n_sigmas` overrides them, for all layers or one by one:
+  `n_sigmas=[None, 2.0, None]`.
+
 * **AdamW** works on mini-batches with a one-cycle learning rate schedule.
   After training, the batch statistics are absorbed into the MF ranges, so the
   network contains no normalization layers. For very small data sets, a single
   batch with all rows (`batch_size` ≥ number of rows) can work much better.
+* **L-BFGS** is PyTorch's implementation with a line search. It uses all rows in
+  every iteration (`epochs`), so it suits data sets of moderate size, and needs
+  neither a learning rate nor a batch size. It can reach much smaller errors than
+  AdamW on smooth functions, but it also fits noise more closely.
 * **Dropout** (`dropout`, AdamW only) drops hidden neurons: all synapses of a
-  dropped neuron give zero output, as for a missing value.
+  dropped neuron give their mean output over the mini-batch.
 * **Rprop** is PyTorch's implementation with an initial and largest step of 0.1.
-* **ALS** requires triangular MFs and synapse order 0 in the output layer.
+* **ALS** requires triangular MFs in the output layer.
 * **Regularization** (`weight_reg`, default 0, one value or one per layer) is
   the weight decay of AdamW and the ridge parameter of layers fitted by least
-  squares. With `relative_ridge=True`, the ridge parameter is multiplied by the
-  largest eigenvalue of the matrix. Layers trained by Rprop are not regularized.
+  squares. For L-BFGS it is the same ridge in every layer. With
+  `relative_ridge=True`, the ridge parameter is multiplied by the largest
+  eigenvalue of the matrix. Layers trained by Rprop are not regularized. With
+  AdamW, small data sets with many nominal inputs can need much more than large
+  ones: try values from 0.01 to 3.
 * **Pseudoinverse** (`pinv=True`, for `"rprop_ls"` and `"als"`) solves the
   least-squares problems by `numpy.linalg.pinv` of the full matrix, without a
   ridge.
-* **Initialization** (`init`) is `"svd"` (default), `"linear"` or
-  `"orthogonal"`, one value or one per hidden layer. SVD provides only as many
-  neurons as the MF matrix has independent columns. If a layer needs more, an
-  error suggests fewer neurons, more MFs or `"orthogonal"`. `"linear"` is for
-  layers with a single neuron, which then starts as the sum of its scaled
-  inputs.
+* **Initialization** (`init`), one value or one per hidden layer:
+  * `"auto"` (default): `"linear"` for layers with a single neuron, `"svd"` for
+    all others.
+  * `"svd"`: deterministic. It provides only as many neurons as the MF matrix has
+    independent columns. If a layer needs more, an error suggests fewer neurons,
+    more MFs, `autosize=True` or `"orthogonal"`. With `autosize=True`, the given
+    sizes are upper limits: each layer gets as many neurons as SVD can provide, one
+    layer after the other. `model.hidden_layer_sizes_` holds the result.
+  * `"orthogonal"`: random orthonormal weights. Suits large data, wide layers and
+    the averaging of several networks.
+  * `"linear"`: every synapse starts as a straight line. For four or more hidden
+    layers, `"orthogonal"` in the first and `"linear"` in all others is a good
+    choice.
+* **Depth:** Two or three hidden layers are a good start. Four or five can help
+  with strongly nested relationships.
+* **Early stopping:** `early_stopping=True` holds out a part of the training data
+  and keeps the state with the lowest validation loss. With your own validation
+  data, call `model.fit(X, y, X_val=..., y_val=...)`. By default all epochs are
+  run, which suits the learning rate schedule of AdamW; `patience` ends the
+  training earlier. In a scikit-learn pipeline, `X_val` is not transformed by the
+  preceding steps.
+* **Reproducibility:** The output layer always starts at zero. With `"svd"` and
+  all rows in one batch, training contains no random numbers. Otherwise
+  `random_state` fixes the initialization, the order of the rows and dropout.
+  Rounding can still differ between computers.
+* **32 bits:** `dtype="float32"` is available for AdamW, L-BFGS and Rprop, e.g. on
+  GPUs without fast 64-bit arithmetic.
+* **GPU:** `device="auto"` takes the first available of CUDA, Intel XPU and
+  CPU. This pays off for wide networks and large mini-batches, while small problems
+  gain little or are faster on the CPU. Tested on an NVIDIA T4 and an Intel
+  Arc 140V. Rounding differs between devices, so the results differ slightly.
+* **Range of the inputs** (`input_range`): by default, the MFs of numeric inputs
+  span the training data (`"minmax"`). With `"sigma"`, the same rule applies as
+  for the hidden layers, mean ± 3σ or ± 2.5σ, but never beyond the data. This
+  helps if outliers stretch the range. It has no effect on categorical inputs and
+  requires MF order 2 or higher.
 
 With linear outputs, a single layer is fitted in one step by
 `method="rprop_ls"`.
 
 ## Things to Know
 
-* **Extrapolation:** Outside the training range, synapses of order 0 are
-  constant (with quadratic and cubic MFs they level off within one or two center
-  spacings). In synapses of order 1, the linear consequents of the leftmost and
-  rightmost MFs simply continue. The training data do not determine their slopes
-  uniquely, so a trend at the edge is in general not continued, and outliers in
-  new data can cause large errors. Extrapolate with care.
-* **Missing values** give zero output of the synapse, which is not a neutral
-  contribution. If they are expected in new data, they should also occur in the
-  training data.
-* **Unknown categories** are treated like missing values.
+* **Raw inputs:** The MFs are placed on the original values, and shifting or
+  scaling a numeric input just shifts or scales its MFs. Transforming an input to
+  another distribution is the task of its synapses. For inputs with outliers, see
+  `input_range` in [Training Methods](https://github.com/vitaliy-ch25/nfkn#training-methods). Targets of
+  `NFKNRegressor` are standardized internally, and predictions are converted back.
+* **Extrapolation:** Outside the training range, synapses are constant (with
+  quadratic and cubic MFs they level off within one or two center spacings), so
+  a trend at the edge is not continued. Extrapolate with care.
+* **Missing values** have a rule of their own in each synapse of the first layer,
+  "IF x is unknown THEN w". If an input is missing in some training rows, the
+  network learns from them. If it is always known in training, but missing in new
+  data, the synapse gives its mean output over the training data. The consequents
+  can be read and changed in `model.network_.layers[0].unknown`.
+* **Unknown categories** in new data are treated like missing values.
 * **Classification with least squares** (`"rprop_ls"`, `"als"` or `loss="sse"`)
   gives scores, not probabilities. `predict_proba` requires cross-entropy.
 
@@ -897,7 +1011,8 @@ of the methods you use:
    B-spline MFs with marginal functions.
 5. [Kolodyazhniy, V. (2011). Multilayer Spline-based Fuzzy Neural Network with Deterministic Initialization. FCTA 2011, 475-481.](https://doi.org/10.5220/0003652604750481):
    multilayer networks, linear initialization of layers with a single neuron,
-   Rprop with moving knots, cross-entropy.
+   Rprop with evenly spaced knots that follow the range of the hidden outputs,
+   cross-entropy.
 
 ### BibTeX
 
@@ -994,8 +1109,8 @@ https://arxiv.org/abs/2612.45126
 ### Differences from the author's early publications
 
 Not from the 2004-2011 publications above: training with AdamW, batch normalization and
-dropout, orthogonal initialization, centered least squares, and synapses of
-order 1.
+dropout, training with L-BFGS, orthogonal initialization, and centered least
+squares.
 
 ## Tests
 
@@ -1017,6 +1132,32 @@ Bug reports, questions and suggestions are welcome, see
 [CONTRIBUTING.md](https://github.com/vitaliy-ch25/nfkn/blob/main/CONTRIBUTING.md).
 
 ## Revision History
+
+### [v0.2.0](https://github.com/vitaliy-ch25/nfkn/releases/tag/v0.2.0) - Better handling of missing values, L-BFGS and faster training
+
+- New training method `"lbfgs"` for smooth functions with little noise
+- Rules for unknown inputs: a value that is missing only in new data gives the
+  mean output of the synapse instead of zero. Dropout uses the same principle
+- The active MFs are found by a division instead of evaluating all MFs, which makes
+  training faster
+- Hidden layers with AdamW: marginal MFs at the mean ± 3σ, triangular MFs at the
+  mean ± 2.5σ. Results change except for 5 quadratic or cubic MFs
+- `input_range="sigma"` for inputs with outliers, and `n_sigmas` to override the
+  3σ and 2.5σ
+- `"linear"` initialization for several neurons, SVD over any number of rows with
+  little memory, new default `init="auto"`
+- `autosize=True` reduces layers with SVD to the largest possible number of neurons
+  instead of raising an error
+- Own validation data in `fit`, 32-bit option, `device="auto"`
+- `verbose=True` prints the device, the progress and the time left
+- Triangular MFs of the inputs can be placed freely (`NFNLayer.set_centers`), and
+  `nfkn.train` keeps them
+- Much less memory for large data: intermediate results for all rows are kept only
+  up to 1 GB each and otherwise computed block by block or batch by batch
+- New example: forest cover type
+- Documentation with API reference on [Read the Docs](https://nfkn.readthedocs.io)
+- Removed: first-order Takagi-Sugeno synapses (`synapse_order`). They showed no
+  advantage in our tests. Last available in 0.1.1
 
 ### [v0.1.1](https://github.com/vitaliy-ch25/nfkn/releases/tag/v0.1.1) - Installation from PyPI, DOI and new examples
 
