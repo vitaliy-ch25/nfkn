@@ -27,13 +27,14 @@ dependencies = ["numpy", "torch>=2.2", "scikit-learn>=1.6"]
 
 [project.urls]
 Homepage = "https://github.com/vitaliy-ch25/nfkn"
-Documentation = "https://github.com/vitaliy-ch25/nfkn#readme"
+Documentation = "https://nfkn.readthedocs.io"
 "Bug Tracker" = "https://github.com/vitaliy-ch25/nfkn/issues"
 "Technical Note" = "https://arxiv.org/abs/2612.45126"
 
 [project.optional-dependencies]
 dev = ["pytest"]
 examples = ["matplotlib"]
+docs = ["sphinx>=8", "myst-parser>=4", "furo", "sphinx-copybutton"]
 
 [tool.setuptools]
 packages = ["nfkn"]

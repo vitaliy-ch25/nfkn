@@ -26,6 +26,16 @@ Run the tests from the repository root:
 Tests run automatically on GitHub for Linux, Windows and macOS with
 Python 3.12 to 3.14.
 
+## Building the documentation
+
+The pages in `docs/` are built with Sphinx. Most of their text is included from
+`README.md`, and the API reference comes from the docstrings:
+
+    python -m pip install -e ".[docs]"
+    python -m sphinx -W docs docs/_build
+
+Then open `docs/_build/index.html` in a browser.
+
 ## Submitting changes
 
 - Add tests for new functionality in `tests/`.

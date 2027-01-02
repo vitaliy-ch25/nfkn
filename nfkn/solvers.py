@@ -81,8 +81,7 @@ def fit_linear_layer(layer, b: Tensor, y: Tensor, reg: float, *, relative: bool 
     """
     if pinv and reg > 0:
         raise ValueError("The pseudoinverse has no ridge parameter; set weight_reg to 0.")
-    if center and torch.allclose(b[:, layer._constant].sum(1),
-                                 b.new_tensor(float(layer.n_inputs))):
+    if center and torch.allclose(b.sum(1), b.new_tensor(float(layer.n_inputs))):
         b_mean, y_mean = b.mean(0), y.mean(0)
         b, y = b - b_mean, y - y_mean
     else:

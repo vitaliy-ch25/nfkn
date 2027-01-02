@@ -17,7 +17,7 @@ X_train, X_test, y_train, y_test = train_test_split(X, y, random_state=0)
 # Three hidden neurons; cubic MFs in the hidden layer, triangular ones in the
 # output layer, as required for alternating least squares
 model = NFKNRegressor((3,), n_mfs=4, order=[4, 2], method="als", epochs=50,
-                      weight_reg=0.01)
+                      weight_reg=0.01, verbose=True)
 model.fit(X_train, y_train)
 
 # Print summary

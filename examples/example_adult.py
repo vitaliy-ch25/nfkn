@@ -7,7 +7,6 @@ downloaded on the first run, and the training takes a few seconds on a CPU.
 import os
 import matplotlib.pyplot as plt
 import numpy as np
-import torch
 from nfkn import NFKNClassifier
 from sklearn.datasets import fetch_file
 from sklearn.metrics import roc_auc_score
@@ -34,7 +33,8 @@ X, n = np.stack(columns, 1), len(train)
 
 # A single layer: the score is a sum of one function per input
 model = NFKNClassifier((), n_mfs=5, order=4, epochs=30, batch_size=256, weight_reg=0.01,
-                       categorical_features=range(len(numeric), X.shape[1]), random_state=0)
+                       categorical_features=range(len(numeric), X.shape[1]), device="auto",
+                       dtype="float32", random_state=0, verbose=True)
 model.fit(X[:n], y[:n])
 
 # Print summary
@@ -52,8 +52,8 @@ for ax, name in zip(axes, [*numeric, "Marital status", "Occupation"]):
     i = names.index(name)
     x = X[:n, i][~np.isnan(X[:n, i])]
     t = np.linspace(x.min(), x.max(), 200) if name in numeric else np.unique(x)
-    f = layer.synapse(i, torch.tensor(t)).detach().numpy()[:, 0]
-    f = f - layer.synapse(i, torch.tensor(x)).detach().numpy().mean()
+    f = layer.synapse(i, t).cpu().numpy()[:, 0]
+    f = f - layer.synapse(i, x).cpu().numpy().mean()
     if name in numeric:
         ax.plot(t, f, color="#0B3C5D", linewidth=2)
         ax.axhline(0, color="0.7", linewidth=0.8)

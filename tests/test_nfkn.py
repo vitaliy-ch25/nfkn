@@ -3,6 +3,7 @@
 The reference files in tests/data were written by tests/octave/make_reference.m.
 """
 
+import pickle
 from pathlib import Path
 
 import numpy as np
@@ -119,9 +120,9 @@ def test_mixed_inputs_and_missing_values():
     x = torch.rand(40, 4, dtype=F64)
     x[:, 3] = torch.randint(0, 3, (40,))
     x[5, 1] = NAN
-    layer = NFNLayer(4, 2, n_mfs=[3, 6, 4, None], order=[2, 4, 3, 1], synapse_order=[1, 0, 1, 0])
+    layer = NFNLayer(4, 2, n_mfs=[3, 6, 4, None], order=[2, 4, 3, 1])
     layer.set_ranges(x)
-    assert layer.weights_per_input == [6, 8, 12, 3]
+    assert layer.weights_per_input == [3, 8, 6, 3]
     assert layer.n_functions == 3 + 8 + 6 + 3
     with torch.no_grad():
         layer.weight.normal_()
@@ -130,30 +131,7 @@ def test_mixed_inputs_and_missing_values():
     assert (layer.synapse(1, x[5:6, 1]) == 0).all()
 
 
-@pytest.mark.parametrize("order", ORDERS)
-def test_order_one_synapse_can_represent_and_extrapolate_a_line(order):
-    layer = NFNLayer(1, 1, 4, order, synapse_order=1)  # range [0, 1], spacing 1/3
-    k = layer.n_functions
-    with torch.no_grad():
-        layer.weight[0, :k] = 3 * layer.centers[0] - 1
-        layer.weight[0, k:] = 3 * (1 / 3)
-    x = torch.tensor([[-1.0], [0.0], [0.37], [1.0], [4.0]], dtype=F64)
-    torch.testing.assert_close(layer(x).detach(), 3 * x - 1)
-
-
-@pytest.mark.parametrize("order", ORDERS)
-def test_outermost_consequents_continue_outside_the_range(order):
-    layer = NFNLayer(1, 1, 4, order, synapse_order=1)
-    k = layer.n_functions
-    with torch.no_grad():
-        layer.weight.normal_()
-    c, h, (w, v) = layer.centers[0], 1 / 3, layer.weight.detach()[0].split(k)
-    for x, i in ((-5.0, 0), (-2.0, 0), (2.0, -1), (7.0, -1)):
-        out = layer(torch.tensor([[x]], dtype=F64)).item()
-        assert out == pytest.approx((w[i] + v[i] * (x - c[i]) / h).item())
-
-
-def test_unknown_category_gives_zero():
+def test_rule_for_unknown_values_is_zero_in_a_new_layer():
     layer = NFNLayer(1, 1, None, 1)
     layer.set_ranges(torch.tensor([[1.0], [2.0], [5.0]], dtype=F64))
     with torch.no_grad():
@@ -205,7 +183,7 @@ def test_two_classes_use_one_output(loss):
 
 
 def test_synapse_is_stretched_with_its_range():
-    layer = NFNLayer(1, 1, 4, 4, synapse_order=1)
+    layer = NFNLayer(1, 1, 4, 4)
     with torch.no_grad():
         layer.weight.normal_()
     x = torch.rand(9, 1, dtype=F64)
@@ -225,7 +203,7 @@ def test_state_dict_round_trip_with_categories():
 
 
 @pytest.mark.parametrize("kwargs", [
-    dict(n_mfs=1), dict(order=5), dict(order=1), dict(n_mfs=[3]), dict(synapse_order=2),
+    dict(n_mfs=1), dict(order=5), dict(order=1), dict(n_mfs=[3]),
     dict(n_mfs=[None, 3]), dict(n_mfs=[[3, 3, 3], 3]),
 ])
 def test_invalid_architecture(kwargs):
@@ -243,11 +221,10 @@ def test_solve_gram_minimum_norm():
     torch.testing.assert_close(solve_gram(b.T @ b, b.T @ y, 0.0), torch.linalg.pinv(b) @ y)
 
 
-@pytest.mark.parametrize("synapse_order", [0, 1])
-def test_centering_leaves_the_mean_unpenalized(synapse_order):
+def test_centering_leaves_the_mean_unpenalized():
     x = torch.rand(60, 3, dtype=F64)
     y = 100 + x.sum(1, keepdim=True)
-    layer = NFNLayer(3, 1, 4, 4, synapse_order)
+    layer = NFNLayer(3, 1, 4, 4)
     layer.set_ranges(x)
     fit_linear_layer(layer, layer.design(x), y, reg=1.0, center=True)
     assert abs(float((layer(x) - y).detach().mean())) < 1e-10
@@ -307,6 +284,61 @@ def test_svd_initialization_refuses_too_many_neurons():
     train(NFKN([2, 7, 1], 4, 2), x, x[:, :1], init="orthogonal", epochs=1)
 
 
+@pytest.mark.parametrize("dtype", [torch.float64, torch.float32])
+def test_autosize_reduces_the_layers_one_after_the_other(dtype, capsys):
+    x = torch.rand(500, 2, dtype=dtype)
+    net = NFKN([2, 64, 20, 300, 1], 5, [2, 4, 4, 4], dtype=dtype)
+    train(net, x, x[:, :1], epochs=1, autosize=True, verbose=True)
+    assert [layer.n_outputs for layer in net.layers] == [8, 20, 120, 1]  # 2 * 4, limit, 20 * 6
+    assert "from [64, 20, 300] to [8, 20, 120] neurons" in capsys.readouterr().err
+    assert net.layers[1].weight.shape == (20, 8 * 7)
+    assert net.layers[1].unknown.shape == (20, 8)
+    assert net(x).dtype == dtype
+
+
+def test_autosize_gives_the_same_network_as_the_right_sizes():
+    x, y = data()
+    a, b = NFKN([2, 50, 5, 2], 4, 2), NFKN([2, 6, 5, 2], 4, 2)
+    for net in (a, b):
+        train(net, x, y, epochs=3, autosize=net is a)
+    assert torch.equal(a(x), b(x))
+
+
+@pytest.mark.parametrize("dtype", [torch.float64, torch.float32])
+def test_autosize_ignores_rounding_errors(dtype):
+    a = torch.rand(50, 1, dtype=F64) * 7 + 3
+    x = torch.cat([a, 0.37 * a + 1.1], 1).to(dtype)  # the second input adds nothing
+    net = NFKN([2, 64, 1], 5, 4, dtype=dtype)
+    train(net, x, x[:, :1], epochs=1, autosize=True)
+    assert net.layers[0].n_outputs == 6
+
+
+def test_autosize_requires_svd():
+    x = torch.rand(50, 2, dtype=F64)
+    for init in ("orthogonal", None):
+        with pytest.raises(ValueError, match="autosize"):
+            train(NFKN([2, 7, 1], 4, 2), x, x[:, :1], init=init, autosize=True)
+    net = NFKN([2, 9, 50, 1], 4, 2)
+    train(net, x, x[:, :1], init=["orthogonal", "svd"], autosize=True, epochs=1)
+    assert [layer.n_outputs for layer in net.layers] == [9, 24, 1]  # 9 * 3 - 3 dependent
+
+
+def test_autosize_in_the_estimators():
+    rng = np.random.default_rng(0)
+    X = rng.random((200, 2))
+    X[::9, 0] = np.nan
+    y = (X[:, 1] > 0.5).astype(int)
+    model = NFKNClassifier((40, 3), order=2, epochs=3, autosize=True, random_state=0).fit(X, y)
+    assert model.hidden_layer_sizes == (40, 3)
+    assert model.hidden_layer_sizes_[1] == 3 and model.hidden_layer_sizes_[0] < 40
+    copy = pickle.loads(pickle.dumps(model))
+    assert np.array_equal(copy.predict_proba(X), model.predict_proba(X))
+    with pytest.raises(ValueError, match="autosize=True"):
+        NFKNClassifier((40, 3), order=2).fit(X, y)
+    plain = NFKNClassifier((4,), epochs=1).fit(X, y)
+    assert plain.hidden_layer_sizes_ == (4,)
+
+
 def test_orthogonal_initialization():
     nets = [NFKN([3, 5, 4, 1], 4) for _ in range(3)]
     for net, seed in zip(nets, (0, 0, 1)):
@@ -325,6 +357,7 @@ def test_evaluation_in_blocks_changes_nothing(init, monkeypatch):
     results = []
     for rows in (50, 8):
         monkeypatch.setattr("nfkn.network.BLOCK_ROWS", rows)
+        monkeypatch.setattr("nfkn.initialization.BLOCK_ROWS", rows)
         net = NFKN([3, 5, 4, 2], 4, 4)
         net.layers[0].set_ranges(x)
         initialize(net, x, init)
@@ -334,10 +367,143 @@ def test_evaluation_in_blocks_changes_nothing(init, monkeypatch):
         torch.testing.assert_close(a, b)
 
 
-@pytest.mark.parametrize("order,synapse_order", [(2, 0), (3, 0), (4, 0), (2, 1), (4, 1)])
-def test_linear_initialization_gives_the_sum_of_the_scaled_inputs(order, synapse_order):
+def test_active_mfs_give_the_design_matrix():
+    x = torch.rand(60, 5, dtype=F64) * 3
+    x[:, 3] = torch.randint(0, 4, (60,))
+    x[:, 4] = torch.randint(0, 7, (60,))
+    layer = NFNLayer(5, 2, [4, 5, 3, 6, None], [4, 2, 3, 1, 1])
+    layer.set_ranges(x)
+    # Beyond the range, on the borders, missing and unknown
+    x = torch.cat([x, x[:6] - 5, x[:6] + 50, torch.full((1, 5), NAN), layer_points(layer)])
+    index, values = layer.active(x)
+    dense = x.new_zeros(len(x), layer.n_weights).scatter_add_(1, index, values)
+    assert values.shape[1] == 4 + 2 + 3 + 2 + 1
+    assert torch.equal(dense, layer.design(x))
+
+
+def test_free_centers():
+    x = torch.rand(200, 3, dtype=F64)
+    layer = NFNLayer(3, 2, [5, 4, 5], [2, 3, 2])
+    layer.set_ranges(x)
+    layer.weight.data = torch.rand_like(layer.weight)
+    x = torch.cat([x, x[:5] - 2, x[:5] + 2, torch.full((1, 3), NAN), layer_points(layer)])
+    before = layer.design(x)
+    layer.set_centers(0, layer.centers[0])  # same centers, now searched
+    torch.testing.assert_close(layer.design(x), before, rtol=0, atol=1e-12)
+    centers = np.array([0.0, 0.1, 0.15, 0.7, 1.0])
+    layer.set_centers(0, centers)
+    column = x[:, 0].numpy()
+    hats = np.stack([np.interp(column, centers, e) for e in np.eye(5)], 1)
+    hats[np.isnan(column)] = 0
+    np.testing.assert_allclose(layer.design(x)[:, :5], hats, atol=1e-12)
+    torch.testing.assert_close(layer.design(x)[:, 5:], before[:, 5:], rtol=0, atol=0)
+    index, values = layer.active(x)
+    dense = x.new_zeros(len(x), layer.n_weights).scatter_add_(1, index, values)
+    assert torch.equal(dense, layer.design(x))
+    inner = (torch.rand(20, 3, dtype=F64) * 0.9 + 0.05).requires_grad_(True)
+    assert torch.autograd.gradcheck(layer, inner)
+    np.testing.assert_allclose(layer.synapse(0, x[:200, 0]).detach(),
+                               hats[:200] @ layer.weight.detach().numpy()[:, :5].T, atol=1e-12)
+    # Saved and restored, and reset by set_ranges
+    other = NFNLayer(3, 2, [5, 4, 5], [2, 3, 2])
+    other.load_state_dict(layer.state_dict())
+    assert torch.equal(other.design(x), layer.design(x))
+    layer.set_ranges(x[:200])
+    assert all(layer.uniform)
+    for i, wrong in ((1, layer.centers[1]), (0, centers[:4]), (0, centers[::-1].copy())):
+        with pytest.raises(ValueError):
+            layer.set_centers(i, wrong)
+
+
+@pytest.mark.parametrize("input_range", ["minmax", "sigma"])
+@pytest.mark.parametrize("method", ["adamw", "lbfgs", "rprop", "rprop_ls", "als"])
+def test_training_keeps_free_input_centers(method, input_range):
+    x = torch.rand(120, 2, dtype=F64) ** 4
+    y = torch.sqrt(x[:, :1]) + x[:, 1:]
+    y = (y - y.mean()) / y.std()
+    centers = torch.tensor([0, 0.01, 0.05, 0.2, 1], dtype=F64)
+    net = NFKN([2, 3, 1], 5, 2)
+    net.layers[0].set_centers(0, centers)
+    net.layers[1].set_centers(0, centers)  # replaced by the training
+    train(net, x, y, method=method, epochs=5, input_range=input_range)
+    first, last = net.layers
+    assert torch.equal(first.centers[0], centers) and first.uniform == [False, True]
+    assert not torch.equal(first.centers[1], NFKN([2, 3, 1], 5, 2).layers[0].centers[1])
+    assert all(last.uniform)
+
+
+@pytest.mark.parametrize("order, default", [(2, 2.5), (3, 3.0), (4, 3.0)])
+@pytest.mark.parametrize("method", ["adamw", "lbfgs"])
+def test_n_sigmas(method, order, default):
+    torch.manual_seed(0)
+    x = torch.randn(300, 2, dtype=F64)
+    y = x[:, :1] * x[:, 1:]
+
+    def trained(n_sigmas, **kwargs):
+        net = NFKN([2, 3, 1], 5, order)
+        train(net, x, y, method=method, epochs=3, batch_size=300, n_sigmas=n_sigmas, **kwargs)
+        return net
+
+    usual, same = trained(None), trained(default)
+    assert torch.allclose(usual(x), same(x), rtol=1e-12)
+    net = trained([1.5, 2.0], input_range="sigma")
+    hidden = net.layers[0](x).detach()
+    for layer, values, number in zip(net.layers, (x, hidden), (1.5, 2.0)):
+        mean, sigma = values.mean(0), values.std(0, unbiased=False)
+        for i in range(layer.n_inputs):
+            low, high = layer.centers[i][[0, -1]].tolist()
+            assert low == pytest.approx(float(mean[i] - number * sigma[i]), abs=1e-4)
+            assert high == pytest.approx(float(mean[i] + number * sigma[i]), abs=1e-4)
+    assert not torch.allclose(usual(x), net(x))
+
+
+def test_n_sigmas_is_checked():
     x = torch.rand(50, 2, dtype=F64)
-    net = NFKN([2, 1, 1], [[4, 6], 3], order, synapse_order)
+    y = x[:, :1]
+    for bad, kwargs in [
+        (0, {}), ([2.0], {}), (float("inf"), {}),
+        (2.0, dict(method="rprop_ls")),  # no sigma rule anywhere
+        ([2.0, None], {}),  # inputs by minimum and maximum
+        ([2.0, 2.0], dict(method="rprop_ls", input_range="sigma")),
+    ]:
+        with pytest.raises(ValueError, match="n_sigmas"):
+            train(NFKN([2, 2, 1]), x, y, epochs=1, n_sigmas=bad, **kwargs)
+    train(NFKN([2, 2, 1]), x, y, epochs=1, method="rprop_ls", input_range="sigma", n_sigmas=2.0)
+    NFKNRegressor((2,), epochs=1, n_sigmas=[None, 2.0]).fit(x.numpy(), y[:, 0].numpy())
+
+
+def layer_points(layer):
+    """Rows that lie on a center or halfway between two centers of each input."""
+    rows = [[(c[j % len(c)] + c[(j + k) % len(c)]) / 2 for c in layer.centers]
+            for j in range(7) for k in (0, 1)]
+    return torch.tensor(rows, dtype=F64)
+
+
+@pytest.mark.parametrize("sizes", [[3, 1], [3, 4, 1], [3, 4, 4, 1]])
+@pytest.mark.parametrize("method", ["adamw", "lbfgs", "rprop", "rprop_ls", "als"])
+def test_training_with_many_rows_in_blocks_changes_nothing(method, sizes, monkeypatch):
+    if method == "als" and len(sizes) != 3:
+        pytest.skip("two layers only")
+    x = torch.rand(100, 3, dtype=F64)
+    x[:, 2] = torch.randint(0, 4, (100,))
+    x[::9, 1] = NAN
+    y = torch.sin(6 * x[:, :1]) + x[:, 2:] / 4
+    results = []
+    for block in (20000, 30):
+        monkeypatch.setattr("nfkn.training.BLOCK_ROWS", block)
+        net = NFKN(sizes, [[5, 4, None]] + [5] * (len(sizes) - 2),
+                   [[4, 2, 1]] + [2] * (len(sizes) - 2))
+        history = train(net, x, y, method=method, epochs=5, batch_size=40,
+                        weight_reg=0.0 if method == "rprop" else 1e-3)
+        results.append((history.loss, net(x).detach()))
+    np.testing.assert_allclose(results[0][0], results[1][0], rtol=1e-8)
+    torch.testing.assert_close(results[0][1], results[1][1], rtol=0, atol=1e-7)
+
+
+@pytest.mark.parametrize("order", [2, 3, 4])
+def test_linear_initialization_gives_the_sum_of_the_scaled_inputs(order):
+    x = torch.rand(50, 2, dtype=F64)
+    net = NFKN([2, 1, 1], [[4, 6], 3], order)
     net.layers[0].set_ranges(x)
     initialize(net, x, "linear")
     c = net.layers[0].centers
@@ -345,13 +511,41 @@ def test_linear_initialization_gives_the_sum_of_the_scaled_inputs(order, synapse
     torch.testing.assert_close(net.layers[0](x).detach()[:, 0], expected)
 
 
-def test_linear_initialization_requires_a_single_neuron():
+@pytest.mark.parametrize("order", [2, 3, 4])
+@pytest.mark.parametrize("neurons", [2, 3, 5])
+def test_linear_initialization_of_several_neurons_is_an_orthogonal_map(neurons, order):
+    x = 7 * torch.rand(50, 3, dtype=F64)
+    net = NFKN([3, neurons, 1], 4, order)
+    net.layers[0].set_ranges(x)
+    initialize(net, x, "linear", seed=1)
+    z = 2 * (x - x.amin(0)) / (x.amax(0) - x.amin(0)) - 1
+    if order > 2:  # the line continues to the marginal MFs
+        z = z * 3 / 5
+    slopes = torch.linalg.lstsq(z, net.layers[0](x).detach()).solution.T
+    torch.testing.assert_close(net.layers[0](x).detach(), z @ slopes.T)
+    n = min(neurons, 3)
+    gram = slopes @ slopes.T if neurons <= 3 else slopes.T @ slopes
+    torch.testing.assert_close(gram, torch.eye(n, dtype=F64))
+
+
+def test_linear_initialization_needs_several_inputs_for_several_neurons():
     x = torch.rand(50, 2, dtype=F64)
-    with pytest.raises(ValueError, match="hidden layer 1 has 2"):
-        train(NFKN([2, 2, 1], 4), x, x[:, :1], init="linear")
-    train(NFKN([2, 2, 1, 1], 4), x, x[:, :1], init=["svd", "linear"], epochs=1)
+    with pytest.raises(ValueError, match="hidden layer 1 gives 3 neurons"):
+        train(NFKN([1, 3, 1], 4), x[:, :1], x[:, :1], init="linear")
     with pytest.raises(ValueError, match="2 values"):
         train(NFKN([2, 2, 1, 1], 4), x, x[:, :1], init=["svd"])
+
+
+def test_automatic_initialization_is_linear_for_a_single_neuron_and_svd_otherwise():
+    x = torch.rand(50, 2, dtype=F64)
+    nets = []
+    for init in ("auto", ["svd", "linear"]):
+        net = NFKN([2, 2, 1, 1], 4)
+        net.layers[0].set_ranges(x)
+        initialize(net, x, init)
+        nets.append(net)
+    torch.testing.assert_close(nets[0].layers[0].weight, nets[1].layers[0].weight)
+    torch.testing.assert_close(nets[0].layers[1].weight, nets[1].layers[1].weight)
 
 
 @pytest.mark.parametrize("n", [2, 5, 10])
@@ -390,10 +584,10 @@ def test_single_layer_matches_matlab():
 
 
 @pytest.mark.parametrize("n_classes", [None, 2, 3])
-@pytest.mark.parametrize("synapse_order", [0, 1])
-@pytest.mark.parametrize("method,dropout", [("adamw", 0.0), ("adamw", 0.2), ("rprop", 0.0),
+@pytest.mark.parametrize("method,dropout", [("adamw", 0.0), ("adamw", 0.2), ("lbfgs", 0.0),
+                                            ("rprop", 0.0),
                                             ("rprop_ls", 0.0)])
-def test_loss_decreases(method, dropout, synapse_order, n_classes):
+def test_loss_decreases(method, dropout, n_classes):
     x, y = data()
     activation = None
     if n_classes:
@@ -403,17 +597,16 @@ def test_loss_decreases(method, dropout, synapse_order, n_classes):
         activation = "logsig" if n_classes == 2 else "softmax"
     else:
         y = (y - y.mean(0)) / y.std(0)
-    net = NFKN([2, 6, 6, y.shape[1]], 4, [4, 2, 3], synapse_order, output_activation=activation)
+    net = NFKN([2, 6, 6, y.shape[1]], 4, [4, 2, 3], output_activation=activation)
     h = train(net, x, y, method=method, dropout=dropout, epochs=100, batch_size=32)
     assert min(h.loss) < 0.8 * h.loss[0]
     assert np.isfinite(h.loss).all()
 
 
-@pytest.mark.parametrize("synapse_order", [0, 1])
 @pytest.mark.parametrize("order", [2, 3, 4])
-def test_mf_ranges_replace_batch_normalization(order, synapse_order):
+def test_mf_ranges_replace_batch_normalization(order):
     """MFs on mean +- 2 sigma equal normalization followed by MFs on +-2."""
-    layer = NFNLayer(3, 2, 5, order, synapse_order)
+    layer = NFNLayer(3, 2, 5, order)
     with torch.no_grad():
         layer.weight.normal_()
     z = 3 * torch.randn(100, 3, dtype=F64) + 7
@@ -444,19 +637,143 @@ def test_batches_with_a_single_row_are_left_out(rows, batch_size):
     assert np.isfinite(h.loss).all()
 
 
+@pytest.mark.parametrize("order,m,half", [(4, 3, 1.5), (4, 5, 2.0), (3, 7, 2.25), (4, 9, 2.4),
+                                          (2, 5, 2.5), (2, 9, 2.5)])
+@pytest.mark.parametrize("method", ["adamw", "lbfgs"])
+def test_hidden_mfs_are_placed_by_the_exact_statistics_of_a_full_batch(method, order, m, half):
+    """Marginal MFs at 3 standard deviations, outermost triangular MFs at 2.5."""
+    x, y = data()
+    net = NFKN([2, 3, 2, 2], [4, m, m], [4, order, order])
+    train(net, x, (y - y.mean(0)) / y.std(0), method=method, epochs=5, batch_size=len(x),
+          init="orthogonal")
+    z = x
+    for this, following in zip(net.layers[:-1], net.layers[1:]):
+        z = this(z).detach()
+        mean, sigma = z.mean(0), torch.sqrt(z.var(0, unbiased=False) + 1e-5)
+        inner = 1 if order > 2 else 0
+        for i, c in enumerate(following.centers):
+            assert float(c[inner]) == pytest.approx(float(mean[i] - half * sigma[i]))
+            assert float(c[-1 - inner]) == pytest.approx(float(mean[i] + half * sigma[i]))
+            if order > 2:
+                assert float(c[-1]) == pytest.approx(float(mean[i] + 3 * sigma[i]))
+
+
+@pytest.mark.parametrize("order,m,half", [(4, 3, 1.5), (3, 5, 2.0), (2, 4, 2.5)])
+def test_sigma_range_of_the_inputs_ignores_outliers_but_stays_within_the_data(order, m, half):
+    x = torch.randn(1000, 3, dtype=F64)
+    x[0, 0], x[1, 1] = 100.0, NAN
+    x[:, 2] = torch.arange(1000) % 4
+    net = NFKN([3, 1], [[m, m, None]], [[order, order, 1]])
+    train(net, x, x[:, :1].clone(), method="rprop_ls", input_range="sigma")
+    c = net.layers[0].centers
+    inner = 1 if order > 2 else 0
+    for i in range(2):
+        v = x[~torch.isnan(x[:, i]), i]
+        mean, sigma = v.mean(), v.std(unbiased=False)
+        assert float(c[i][inner]) == pytest.approx(max(float(v.min()), float(mean - half * sigma)))
+        assert float(c[i][-1 - inner]) == pytest.approx(
+            min(float(v.max()), float(mean + half * sigma)))
+    assert c[2].tolist() == [0, 1, 2, 3]
+
+
+def test_sigma_range_requires_overlapping_mfs():
+    x, y = data()
+    with pytest.raises(ValueError, match="order 2"):
+        train(NFKN([2, 2], 4, 1), x, y, method="rprop_ls", input_range="sigma")
+    with pytest.raises(ValueError, match="input_range"):
+        train(NFKN([2, 2]), x, y, input_range="quantile")
+
+
+@pytest.mark.parametrize("n_classes", [None, 2, 3])
+def test_lbfgs_reports_the_loss_of_the_trained_network(n_classes):
+    x, y = data()
+    if n_classes:
+        y = class_targets(y, n_classes)
+    activation = {None: None, 2: "logsig", 3: "softmax"}[n_classes]
+    net = NFKN([2, 4, y.shape[1]], output_activation=activation)
+    h = train(net, x, y, method="lbfgs", epochs=20, weight_reg=0.01)
+    out = net.linear_output(x).detach()
+    if n_classes is None:
+        loss = float((out - y).square().mean().sqrt())
+    elif n_classes == 2:
+        loss = float(torch.nn.functional.binary_cross_entropy_with_logits(out, y))
+    else:
+        loss = float(torch.nn.functional.cross_entropy(out, y))
+    assert h.loss[-1] == pytest.approx(loss)
+    assert h.best_epoch == len(h.loss) - 1
+
+
+@pytest.mark.parametrize("theta", [1e-3, 1.0])
+def test_lbfgs_finds_the_ridge_solution_of_a_single_layer(theta):
+    x, y = data()
+    net, exact = NFKN([2, 2], 4), NFKN([2, 2], 4)
+    train(net, x, y, method="lbfgs", epochs=500, weight_reg=theta)
+    train(exact, x, y, method="rprop_ls", weight_reg=theta, center=False)
+    torch.testing.assert_close(net(x).detach(), exact(x).detach(), atol=1e-6, rtol=0)
+
+
+def test_lbfgs_with_a_ridge_on_all_layers_keeps_the_hidden_outputs_usable():
+    """The ridge must not shrink them to the size of the constant in the normalization."""
+    x, y = data()
+    net = NFKN([2, 4, 4, 2])
+    h = train(net, x, (y - y.mean(0)) / y.std(0), method="lbfgs", epochs=200, weight_reg=1e-3)
+    z = x
+    for layer in net.layers[:-1]:
+        z = layer(z).detach()
+        assert float(z.var(0).min()) > 1e-3
+    assert h.loss[-1] < 0.5 * h.loss[0]
+
+
+def test_lbfgs_stops_when_it_makes_no_progress_and_accepts_validation_data():
+    x, y = data()
+    h = train(NFKN([2, 2], 4), x, y, method="lbfgs", epochs=5000)
+    assert len(h.loss) < 5000
+    h = train(NFKN([2, 5, 2]), x[::2], y[::2], method="lbfgs", epochs=60, x_val=x[1::2],
+              y_val=y[1::2])
+    assert h.best_epoch == int(np.argmin(h.val_loss))
+
+
 def test_missing_values_in_training():
     x, y = data()
     x = x.clone()
     x[::7, 0] = NAN
-    for method in ("adamw", "rprop", "rprop_ls", "als"):
+    for method in ("adamw", "lbfgs", "rprop", "rprop_ls", "als"):
         net = NFKN([2, 2, 2], 4, [4, 2])
         train(net, x, y, method=method, epochs=5)
         assert torch.isfinite(net(x)).all()
 
 
-def test_als_rescales_and_accepts_cubic_hidden_mfs_and_order_one_synapses():
+@pytest.mark.parametrize("method", ["adamw", "lbfgs", "rprop", "rprop_ls", "als"])
+def test_rules_for_unknown_inputs(method):
+    """Zero if learned with missing values in training, otherwise the mean of the synapse."""
     x, y = data()
-    net = NFKN([2, 3, 2], [4, 6], [4, 2], [1, 0])
+    x = torch.cat([x, (torch.arange(len(x)) % 3)[:, None].to(F64)], 1)
+    x[::7, 0] = NAN
+    net = NFKN([3, 2, 2], [[4, 4, None], 4], [[4, 4, 1], 2])
+    train(net, x, y, method=method, epochs=5, x_val=x, y_val=y)
+    layer = net.layers[0]
+    assert (layer.unknown[:, 0] == 0).all()
+    for i, value in ((1, NAN), (2, NAN), (2, 7.0)):
+        mean = layer.synapse(i, x[:, i]).detach().mean(0)
+        torch.testing.assert_close(layer.unknown[:, i], mean)
+        torch.testing.assert_close(layer.synapse(i, torch.tensor([value], dtype=F64))[0], mean)
+    row = torch.tensor([[NAN, NAN, 7.0]], dtype=F64)
+    torch.testing.assert_close(layer(row).detach()[0], layer.unknown.sum(1))
+
+
+def test_state_dict_of_version_01_has_no_rules_for_unknown_inputs():
+    net, x = NFKN([2, 3, 1]), torch.rand(20, 2, dtype=F64)
+    train(net, x, x[:, :1], epochs=2)
+    old = {k: v for k, v in net.state_dict().items() if "unknown" not in k}
+    other = NFKN([2, 3, 1])
+    other.load_state_dict(old)
+    torch.testing.assert_close(other(x), net(x))
+    assert (other.layers[0].unknown == 0).all()
+
+
+def test_als_rescales_and_accepts_cubic_hidden_mfs():
+    x, y = data()
+    net = NFKN([2, 3, 2], [4, 6], [4, 2])
     h = train(net, x, y, method="als", epochs=30, weight_reg=1e-4)
     assert min(h.loss) < 0.5 * h.loss[0]
     out = net.layers[0](x).detach()
@@ -467,7 +784,6 @@ def test_als_rescales_and_accepts_cubic_hidden_mfs_and_order_one_synapses():
 @pytest.mark.parametrize("net,kwargs", [
     (([2, 2, 2],), dict(method="ngd")),
     (([2, 2, 2], 4, 4), dict(method="als")),
-    (([2, 2, 2], 4, 2, 1), dict(method="als")),
     (([2, 2],), dict(method="als")),
     (([2, 2, 2, 2],), dict(method="als")),
     (([2, 2, 2],), dict(method="rprop", dropout=0.1)),
@@ -515,6 +831,37 @@ def test_scikit_learn_compatibility(estimator, check):
     check(estimator)
 
 
+@pytest.mark.parametrize("estimator", [NFKNRegressor, NFKNClassifier])
+def test_constructor_keeps_all_parameters(estimator):
+    parameters = {name: object() for name in estimator().get_params()}
+    assert estimator(**parameters).get_params(deep=False) == parameters
+
+
+@pytest.mark.parametrize("method", ["adamw", "lbfgs", "rprop"])
+def test_progress(method, capsys):
+    x, y = load_iris(return_X_y=True)
+    options = dict(epochs=20, method=method, random_state=0)
+    quiet = NFKNClassifier((3,), **options).fit(x, y)
+    assert capsys.readouterr() == ("", "")
+    shown = NFKNClassifier((3,), **options, verbose=True).fit(x, y, X_val=x, y_val=y)
+    text = capsys.readouterr()
+    assert text.out == ""
+    assert text.err.startswith("Training on cpu, 64 bits, 150 rows\nEpoch 2/20, loss ")
+    assert "validation loss" in text.err and "left" in text.err
+    assert text.err.splitlines()[-1].startswith("Epoch 20/20, loss ")
+    assert shown.history_.loss == quiet.history_.loss
+
+
+def test_automatic_device():
+    x, y = load_iris(return_X_y=True)
+    model = NFKNClassifier((3,), epochs=2, device="auto", dtype="float32", random_state=0).fit(x, y)
+    expected = ("cuda" if torch.cuda.is_available() else
+                "xpu" if hasattr(torch, "xpu") and torch.xpu.is_available() else "cpu")
+    assert model.network_.layers[0].weight.device.type == expected
+    assert model.predict_proba(x).shape == (150, 3)
+    assert model.network_.layers[0].synapse(0, x[:, 0]).shape == (150, 3)
+
+
 def test_classifier_losses_and_missing_values():
     X, y = load_iris(return_X_y=True)
     X[::10, 2] = np.nan
@@ -523,6 +870,16 @@ def test_classifier_losses_and_missing_values():
                                random_state=0).fit(X, y)
         assert model.score(X, y) > 0.93
         assert hasattr(model, "predict_proba") == (loss == "cross_entropy")
+
+
+@pytest.mark.parametrize("input_range", ["minmax", "sigma"])
+def test_numeric_inputs_need_no_scaling(input_range):
+    x, y = load_iris(return_X_y=True)
+    kwargs = dict(hidden_layer_sizes=(4,), epochs=5, input_range=input_range, random_state=0)
+    a = NFKNClassifier(**kwargs).fit(x, y).predict_proba(x)
+    z = 1000 * x - 7
+    b = NFKNClassifier(**kwargs).fit(z, y).predict_proba(z)
+    np.testing.assert_allclose(a, b, atol=1e-8)
 
 
 def test_categorical_feature():
@@ -534,12 +891,11 @@ def test_categorical_feature():
     assert clone(model).get_params() == model.get_params()
 
 
-@pytest.mark.parametrize("synapse_order", [0, 1])
 @pytest.mark.parametrize("order", [2, 3, 4])
-def test_scale_of_hidden_weights_does_not_matter(order, synapse_order):
+def test_scale_of_hidden_weights_does_not_matter(order):
     """The MFs follow the hidden outputs, so scaling the hidden weights changes nothing."""
     x = torch.rand(200, 3, dtype=F64)
-    net = NFKN([3, 4, 1], 5, order, synapse_order)
+    net = NFKN([3, 4, 1], 5, order)
     outs = []
     with torch.no_grad():
         for layer in net.layers:
@@ -575,3 +931,45 @@ def test_layers_trained_by_rprop_are_not_regularized():
     for method, reg in (("rprop", 0.1), ("rprop", [0.0, 0.1]), ("rprop_ls", [0.1, 0.1])):
         with pytest.raises(ValueError, match="regularized"):
             train(NFKN([2, 3, 2]), x, y, method=method, weight_reg=reg)
+
+
+def test_divergence_gives_a_warning():
+    x = torch.rand(64, 2, dtype=F64)
+    y = x[:, :1].clone()
+    net = NFKN([2, 3, 1])
+    steps = []
+
+    def broken(grad):  # as after a wrong calculation on a GPU
+        steps.append(1)
+        return grad * float("nan") if len(steps) > 6 else grad
+
+    net.layers[0].weight.register_hook(broken)
+    with pytest.warns(RuntimeWarning, match="diverged"):
+        history = train(net, x, y, epochs=20, batch_size=32)
+    assert len(history.loss) < 20 and torch.isfinite(net(x)).all()
+
+
+@pytest.mark.parametrize("init", ["svd", "orthogonal", "linear"])
+@pytest.mark.parametrize("method", ["adamw", "lbfgs", "rprop_ls"])
+def test_blocks_do_not_change_the_result(monkeypatch, method, init):
+    torch.manual_seed(0)
+    x = torch.rand(300, 3, dtype=F64)
+    x[:, 2] = (4 * x[:, 2]).floor()
+    x[::17, 0] = float("nan")
+    y = torch.nan_to_num(x[:, :1]) * x[:, 1:2] + x[:, 2:] / 4
+
+    def trained():
+        net = NFKN([3, 4, 4, 1], [[5, 5, None], 5, 5], [[2, 4, 1], 3, 4])
+        train(net, x, y, method=method, init=init, epochs=3, batch_size=64,
+              x_val=x[:100], y_val=y[:100])
+        with torch.no_grad():
+            return net(x)
+
+    whole = trained()
+    for module in ("network", "training", "initialization"):
+        monkeypatch.setattr(f"nfkn.{module}.BLOCK_ROWS", 32)
+    stored = trained()
+    monkeypatch.setattr("nfkn.training.STORED_BYTES", 0)
+    monkeypatch.setattr("nfkn.initialization.STORED_BYTES", 0)
+    assert torch.equal(stored, trained())
+    assert torch.allclose(whole, stored, rtol=1e-6)

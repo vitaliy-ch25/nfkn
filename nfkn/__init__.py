@@ -15,5 +15,5 @@ from .estimators import NFKNClassifier, NFKNRegressor
 from .network import NFKN, NFNLayer
 from .training import History, train
 
-__version__ = "0.1.1"
+__version__ = "0.2.0"
 __all__ = ["NFKN", "NFNLayer", "NFKNClassifier", "NFKNRegressor", "History", "train"]

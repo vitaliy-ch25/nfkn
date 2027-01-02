@@ -18,7 +18,8 @@ X, y = data[:, 1:].astype(float), data[:, 0]
 X_train, X_test, y_train, y_test = X[:16000], X[16000:], y[:16000], y[16000:]
 
 model = NFKNClassifier((38, 38), n_mfs=[4, 7, 7], order=4, epochs=400, batch_size=256,
-                       weight_reg=0.1, random_state=0)
+                       weight_reg=0.1, device="auto",
+                       dtype="float32", random_state=0, verbose=True)
 model.fit(X_train, y_train)
 
 # Print summary

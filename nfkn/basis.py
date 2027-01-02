@@ -8,18 +8,20 @@ differentiable with respect to x.
 B-spline MFs:
 -------------
 - bspline_basis   : MFs of order 1 (box) to 4 (cubic)
+- active_mfs      : Only the MFs that are not zero, with their positions
 - uniform_centers : Equidistant MF centers for a given range
 
-Special Cases:
---------------
-- category_basis          : One box per category for categorical inputs
-- linear_consequent_basis : MFs times linear consequents (synapse order 1)
+Categorical Inputs:
+-------------------
+- category_basis : One box per category
 
 Notes:
 ------
 - For every input, the MFs sum to 1 at any x
 - Missing values (NaN) give zero for all MFs
 - Outside the range, the outermost MFs hold the value 1
+- The position of the active MFs follows from a division by the center spacing.
+  Triangular MFs can also have centers at any distance, which are then searched
 """
 
 from __future__ import annotations
@@ -51,105 +53,150 @@ def uniform_centers(lo: Tensor, hi: Tensor, m: int, order: int) -> Tensor:
     return lo[:, None] + steps * (width / (m - 1))[:, None]
 
 
-def bspline_basis(x: Tensor, centers: Tensor, order: int) -> Tensor:
+def bspline_basis(x: Tensor, centers: Tensor, order: int, uniform: bool = True) -> Tensor:
     """
     MF values for ``g`` inputs that share the same order and number of MFs.
 
     Parameters
     ----------
         x : (N, g) input values, may contain NaN.
-        centers : (g, k) increasing centers, one row per input; equidistant for
-            orders 3 and 4.
+        centers : (g, k) increasing centers, one row per input.
         order : 1, 2, 3 or 4.
+        uniform : True if the centers are equidistant. False requires order 2.
 
     Returns
     -------
         (N, g, k) tensor of MF values.
     """
-    missing = torch.isnan(x)
     c = centers.detach()
-    # Any finite placeholder will do, the result is masked below
-    x = torch.where(missing, c[:, 0], x)
     if order == 1:
-        b = _boxes(x, c)
-    elif order == 2:
-        b = _triangles(x, c)
-    elif order in (3, 4):
-        b = _smooth(x, c, order)
-    else:
-        raise ValueError(f"MF order must be one of {ORDERS}, got {order}.")
-    return b * (~missing)[..., None]
+        return _boxes(x, c)
+    if order in (2, 3, 4):
+        return _ActiveMFs.apply(x, c, order, uniform)
+    raise ValueError(f"MF order must be one of {ORDERS}, got {order}.")
 
 
 def category_basis(x: Tensor, categories: Tensor) -> Tensor:
     """One box per known category; missing and unknown values activate none."""
-    return (x[..., None] == categories).to(x.dtype)
+    if categories.shape[1] == 0:  # before the training data are known
+        return x.new_zeros(*x.shape, 0)
+    index, values = _active_category(x, categories)
+    return x.new_zeros(*x.shape, categories.shape[1]).scatter_(-1, index, values)
 
 
-def linear_consequent_basis(x: Tensor, centers: Tensor, order: int) -> Tensor:
+@torch.no_grad()
+def active_mfs(x: Tensor, centers: Tensor, order: int,
+               categorical: bool = False, uniform: bool = True) -> tuple[Tensor, Tensor]:
     """
-    Functions of a synapse with linear consequents: mu_k and mu_k u_k.
+    Positions and values of the MFs that can be nonzero, both of shape (N, g, a).
 
-    u_k is the distance of x from center k in units of the center spacing.
-    The same formula holds everywhere. Outside the range the outermost MF
-    stays at 1, so that only its own linear consequent remains (for orders 3
-    and 4 after the MFs have blended over within one or two spacings).
-
-    Returns a (N, g, 2 k) tensor, zero for missing values.
+    Adding up the values at their positions gives the same matrix as
+    :func:`bspline_basis` or :func:`category_basis`. There are ``a = 1`` values for
+    categories, 2 for order 1, and otherwise as many as the order.
     """
-    c = centers.detach()
-    h = c[:, 1:2] - c[:, :1]
-    b = bspline_basis(x, c, order)
-    x = torch.where(torch.isnan(x), c[:, 0], x)
-    u = (x[..., None] - c) / h
-    return torch.cat([b, torch.where(b > 0, b * u, 0.0)], -1)
+    if categorical:
+        return _active_category(x, centers)
+    if order == 1:
+        index = torch.stack(_neighbors(x, centers), -1)
+        return index, (~torch.isnan(x)).to(x.dtype)[..., None].expand(index.shape) / 2
+    index, values, _ = _active_splines(x, centers, order, uniform)
+    return index, values
+
+
+def _active_category(x: Tensor, categories: Tensor) -> tuple[Tensor, Tensor]:
+    """Position of the category in the sorted list, and 1 if it is known, otherwise 0."""
+    index = torch.searchsorted(categories, x.T.contiguous()).clamp(max=categories.shape[1] - 1)
+    return index.T[..., None], (categories.gather(1, index).T == x).to(x.dtype)[..., None]
+
+
+def _neighbors(x: Tensor, c: Tensor) -> tuple[Tensor, Tensor]:
+    """Position of the active box; on a border, the positions of both boxes."""
+    borders = (c[:, :-1] + c[:, 1:]) / 2
+    return (x[..., None] > borders).sum(-1), (x[..., None] >= borders).sum(-1)
 
 
 def _boxes(x: Tensor, c: Tensor) -> Tensor:
     """Boxes with borders halfway between centers; 0.5 / 0.5 on a border."""
-    k = c.shape[1]
-    borders = (c[:, :-1] + c[:, 1:]) / 2
-    above = (x[..., None] > borders).sum(-1)
-    at_or_above = (x[..., None] >= borders).sum(-1)
+    k, (above, at_or_above) = c.shape[1], _neighbors(x, c)
     one_hot = torch.nn.functional.one_hot
-    return ((one_hot(above, k) + one_hot(at_or_above, k)) / 2).to(x.dtype)
+    b = ((one_hot(above, k) + one_hot(at_or_above, k)) / 2).to(x.dtype)
+    return b * (~torch.isnan(x))[..., None]
 
 
-def _triangles(x: Tensor, c: Tensor) -> Tensor:
-    """Triangles as differences of ReLU ramps between neighboring centers."""
-    # Infinite inputs belong to the outermost MFs; finite ones are unchanged.
-    # ReLU rather than clamp: at a knot it returns the left slope, not zero.
-    x = torch.where(x.isinf(), torch.where(x > 0, c[:, -1], c[:, 0]), x)
-    s = (x[..., None] - c[:, :-1]) / (c[:, 1:] - c[:, :-1])
-    ramp = torch.relu(s) - torch.relu(s - 1)
-    one = torch.ones_like(ramp[..., :1])
-    zero = torch.zeros_like(one)
-    return torch.cat([one, ramp], -1) - torch.cat([ramp, zero], -1)
-
-
-def _smooth(x: Tensor, c: Tensor, order: int) -> Tensor:
+class _ActiveMFs(torch.autograd.Function):
     """
-    Quadratic and cubic B-splines on equidistant centers, in closed form.
+    B-splines of order 2 to 4, computed only where not zero.
 
-    With a = |x - c| / h, the function around center c is
-    (relu(3/2 - a)^2 - 3 relu(1/2 - a)^2) / 2 for order 3 and
-    (relu(2 - a)^3 - 4 relu(1 - a)^3) / 6 for order 4.
-    The two outermost functions are the sums of all functions that would
-    follow further outside, so that they rise to 1 and stay there.
+    At any x, only ``order`` neighboring MFs are active. For equidistant centers,
+    their position follows from a division by the center spacing, their values
+    and slopes from the remainder. All other entries stay zero. Functions that would lie beyond the
+    first or last center are added to the outermost one, so that it rises to 1
+    and stays there.
     """
-    h = c[:, 1] - c[:, 0]
-    a = ((x[..., None] - c[:, 1:-1]) / h[:, None]).abs()
-    v = torch.stack([(x - c[:, 0]) / h, (c[:, -1] - x) / h], -1)
-    v = v.clamp(min=-0.5 if order == 3 else -1.0)  # from here on exactly 1
+
+    @staticmethod
+    def forward(ctx, x: Tensor, c: Tensor, order: int, uniform: bool) -> Tensor:
+        index, values, slopes = _active_splines(x, c, order, uniform)
+        ctx.save_for_backward(index, slopes)
+        return x.new_zeros(*x.shape, c.shape[1]).scatter_add_(-1, index, values)
+
+    @staticmethod
+    @torch.autograd.function.once_differentiable
+    def backward(ctx, grad: Tensor):
+        index, slopes = ctx.saved_tensors
+        return (grad.gather(-1, index) * slopes).sum(-1), None, None, None
+
+
+def _active_splines(x: Tensor, c: Tensor, order: int,
+                    uniform: bool = True) -> tuple[Tensor, Tensor, Tensor]:
+    """Positions, values and slopes of the active MFs of order 2 to 4, shape (N, g, order)."""
+    if not uniform:
+        if order != 2:
+            raise ValueError("Centers that are not equidistant require MF order 2.")
+        return _active_triangles(x, c)
+    k, h = c.shape[1], c[:, 1] - c[:, 0]
+    # Beyond [lo, hi], everything is constant
+    lo, hi = {2: (0.0, k - 1.0), 3: (-0.5, k - 0.5), 4: (-1.0, float(k))}[order]
+    u = (x - c[:, 0]) / h
+    missing = torch.isnan(u)
+    flat = missing | (u <= lo) | (u >= hi) if order > 2 else missing | (u <= lo) | (u > hi)
+    u = torch.where(missing, lo, u).clamp(lo, hi)
+    if order == 3:  # pieces change halfway between the centers
+        j = torch.floor(u + 0.5).clamp(0, k - 1)
+    else:  # pieces change at the centers, which belong to the piece on their left
+        j = (torch.ceil(u) - 1).clamp(-1 if order == 4 else 0, k - 1 if order == 4 else k - 2)
+    values, slopes = _pieces(u - j, order)
+    first = 0 if order == 2 else -1
+    steps = torch.arange(first, first + order, device=x.device)
+    if order > 2:  # exactly 1 for the outermost MF, without rounding errors
+        values = torch.where(flat[..., None], (steps == 0).to(values), values)
+    index = (j.long()[..., None] + steps).clamp(0, k - 1)
+    slopes = slopes * (~flat)[..., None] / h[:, None]
+    return index, values * (~missing)[..., None], slopes
+
+
+def _active_triangles(x: Tensor, c: Tensor) -> tuple[Tensor, Tensor, Tensor]:
+    """As ``_active_splines``, for triangular MFs with centers at any distance."""
+    j = (torch.searchsorted(c, x.T.contiguous()) - 1).clamp(0, c.shape[1] - 2)
+    left = c.gather(1, j).T
+    h = c.gather(1, j + 1).T - left
+    missing = torch.isnan(x)
+    flat = missing | (x <= c[:, 0]) | (x > c[:, -1])
+    values, slopes = _pieces(torch.where(missing, 0.0, (x - left) / h).clamp(0, 1), 2)
+    index = torch.stack([j.T, j.T + 1], -1)
+    return index, values * (~missing)[..., None], slopes * (~flat / h)[..., None]
+
+
+def _pieces(t: Tensor, order: int) -> tuple[Tensor, Tensor]:
+    """Values and slopes of the active MFs at the distance t from center j."""
+    if order == 2:
+        one = torch.ones_like(t)
+        return torch.stack([1 - t, t], -1), torch.stack([-one, one], -1)
     if order == 3:
-        inner = (_ramp(1.5 - a, 2) - 3 * _ramp(0.5 - a, 2)) / 2
-        outer = (_ramp(1.5 - v, 2) - 2 * _ramp(0.5 - v, 2)) / 2
-    else:
-        inner = (_ramp(2 - a, 3) - 4 * _ramp(1 - a, 3)) / 6
-        outer = (_ramp(2 - v, 3) - 3 * _ramp(1 - v, 3) + 3 * _ramp(-v, 3)) / 6
-    return torch.cat([outer[..., :1], inner, outer[..., 1:]], -1)
-
-
-def _ramp(z: Tensor, power: int) -> Tensor:
-    r = torch.relu(z)
-    return r * r if power == 2 else r * r * r
+        a, b = 0.5 - t, 0.5 + t
+        return (torch.stack([a * a / 2, 0.75 - t * t, b * b / 2], -1),
+                torch.stack([-a, -2 * t, b], -1))
+    s = 1 - t
+    t2, s2 = t * t, s * s
+    return (torch.stack([s2 * s, 4 - 3 * t2 * (2 - t), 4 - 3 * s2 * (2 - s), t2 * t], -1) / 6,
+            torch.stack([-s2, t * (3 * t - 4), -s * (3 * s - 4), t2], -1) / 2)

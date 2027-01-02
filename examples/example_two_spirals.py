@@ -16,7 +16,7 @@ X, y = np.vstack([spiral, -spiral]), np.repeat([-1, 1], 97)
 
 # Two hidden layers with 4 neurons each, cubic MFs, all points in one batch
 model = NFKNClassifier((4, 4), n_mfs=[4, 3, 2], order=4, epochs=500, lr=0.2,
-                       batch_size=len(X))
+                       batch_size=len(X), verbose=True)
 model.fit(X, y)
 
 # Print summary

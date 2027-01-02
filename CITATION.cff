@@ -5,8 +5,8 @@ message: >
   the GitHub repository page.
 title: "nfkn: Neuro-fuzzy Kolmogorov's networks in PyTorch"
 type: software
-version: 0.1.1
-date-released: 2026-12-29
+version: 0.2.0
+date-released: 2027-01-02
 license: MIT
 doi: 10.5281/zenodo.25720814
 repository-code: https://github.com/vitaliy-ch25/nfkn
